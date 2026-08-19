@@ -403,6 +403,32 @@ short version of what will otherwise cost you an afternoon:
   ares' `Audio/Driver` to `None` on purpose), so `make emu` cannot hear a
   regression.
 
+## PAL
+
+The ROM is region-free, so it boots on a PAL console — and **every timed beat
+then runs a fifth slower**, because the game counts beats in frames and a PAL
+console gives it fifty of them a second instead of sixty.
+`BANKER_OFFER_DELAY_FRAMES = 150` is two and a half seconds on NTSC and three on
+PAL. Nothing is broken by this and nothing warns about it; the game is simply
+slower, everywhere, including the parts tuned by feel.
+
+Two consequences worth keeping straight:
+
+- **Anything converted from real time must ask the display, not assume sixty.**
+  `sound.c`'s `frames_for_ms` uses `display_get_refresh_rate()` for exactly this
+  reason: the menu warmup is one bar of music and has to hand over to the theme
+  after 1.6 seconds on both consoles, not after 96 frames on one and 80 on the
+  other. The rest of the game's beats have not been converted and are still raw
+  frame counts.
+- **PAL60 is offered, and is off by default.** `vi_set_timing_preset(&VI_TIMING_PAL60)`
+  asks a PAL console for a 60 Hz signal, which puts the timing back where it was
+  designed. libdragon is explicit that this is a non-standard extension: CRTs
+  generally accept it and upscalers and capture devices often do not, so
+  defaulting it on would make the game unbootable on somebody's setup for the
+  sake of a refresh rate. It lives on the settings screen, behind a check that
+  the console is actually PAL, and it is applied rather than saved because
+  nothing in this game persists anything.
+
 ## Known hazards
 
 Real defects still in the tree. Do not "helpfully" paper over them mid-task, but

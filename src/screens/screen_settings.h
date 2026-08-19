@@ -1,18 +1,33 @@
 #ifndef SCREEN_SETTINGS_H
 #define SCREEN_SETTINGS_H
+#include <stdbool.h>
 #include <stdlib.h>
 #include <libdragon.h>
 
-// State struct can be empty for now
 typedef struct
 {
+    int cursorPosition;
+    int cursorPositionMin;
+    int cursorPositionMax;
+
+    // PAL consoles run the whole game a fifth slower, because every beat in it
+    // is counted in frames. PAL60 asks the VI for a 60 Hz signal with PAL
+    // timings and gets that back. It is off by default and has to stay that
+    // way: libdragon is explicit that it is a non-standard extension, and while
+    // CRTs generally accept it, upscalers and capture devices often do not --
+    // so defaulting it on would make the game unbootable on somebody's setup
+    // for the sake of a refresh rate.
+    bool pal60;
 } ScreenSettingsState;
+
+// Whether this console can offer PAL60 at all. False on NTSC hardware, where
+// the setting would be meaningless, and on emulators reporting NTSC.
+bool screen_settings_pal60_available(void);
 
 ScreenSettingsState *screen_settings_create();
 void screen_settings_init(ScreenSettingsState *pScreenState);
 void screen_settings_destroy(ScreenSettingsState *pScreenState);
 void screen_settings_update(ScreenSettingsState *pScreenState);
 void screen_settings_draw(ScreenSettingsState *pScreenState);
-// void screen_settings_onCheckPressedB(struct controller_data keys); // Removed
 void screen_settings_input(ScreenSettingsState *pScreenState, struct controller_data keys);
 #endif

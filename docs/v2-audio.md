@@ -870,7 +870,14 @@ choice between them is a design one.
    example logging every cue it fires, which `debugf` already carries to `rom.log`
    and which would catch a mis-wired cue without hearing anything.
 8. **Persistence.** No EEPROM or controller pak support exists, so volume and
-   mute cannot survive a power cycle yet.
+   mute cannot survive a power cycle yet — nor does the PAL60 setting that now
+   shares that screen.
+9. **PAL.** A PAL console runs the game at 50 Hz, which gives every frame 20,000
+   µs instead of 16,683 — so the audio's ~1 ms fits considerably more
+   comfortably there than the measurements in section 10 suggest. It also runs
+   every beat in the game a fifth slow, since they are counted in frames; the
+   music is the one part already converted through the real refresh rate. See
+   the PAL section of `AGENTS.md`.
 9. **Does Ableton's arrangement export differ from its clip export?** Everything
    here is derived from six clip exports. If the arrangement export carries a
    tempo map or multiple channels, `mid_merge.py` should notice rather than
