@@ -243,9 +243,9 @@ static const StudioPrizeProp prizeProps[StudioPrize_Count] = {
 // prize starts to rise, and the flash lands on the frame the prize clears the
 // case rather than at the start -- the bang goes with the thing appearing, not
 // with the lid moving.
-#define REVEAL_RISE_START 0.30f
-#define REVEAL_RISE_END 0.62f
-#define REVEAL_BURST_START 0.34f
+#define REVEAL_RISE_START 0.38f
+#define REVEAL_RISE_END 0.68f
+#define REVEAL_BURST_START 0.46f
 #define REVEAL_BURST_GROW 0.22f
 #define REVEAL_BURST_END 0.88f
 
@@ -255,8 +255,13 @@ static const StudioPrizeProp prizeProps[StudioPrize_Count] = {
 // A case is 0.34 tall and the rows are 0.46 apart, so the prize has only
 // about a tenth of a unit of clear air above the case before it is standing in
 // the row above and looks like it came out of the wrong one.
-#define REVEAL_PRIZE_BASE 0.11f
-#define REVEAL_PRIZE_HEIGHT 0.23f
+#define REVEAL_PRIZE_BASE 0.06f
+#define REVEAL_PRIZE_HEIGHT 0.26f
+
+// The prize sits *in* the case, so it is at the case's own depth -- not in
+// front of it. At 0.17 it floated clear of the closed lid and was visible
+// before anything had opened, which gave the whole reveal away.
+#define REVEAL_PRIZE_DEPTH 0.015f
 // Deliberately not much bigger than the case. A flash that fills the frame
 // hides the thing it is meant to be drawing attention to, which is what the
 // first version of it did.
@@ -440,7 +445,7 @@ static void studio_place_reveal(Studio *pStudio)
         const float position[3] = {
             base[0],
             base[1] + REVEAL_PRIZE_BASE + rise * REVEAL_PRIZE_HEIGHT,
-            base[2] + 0.17f,
+            base[2] + REVEAL_PRIZE_DEPTH,
         };
         set_instance(pStudio, prop->model, 0, position, (float[3]){0, 0, 0}, prop->scale);
         scene_instances_set_visible(&pStudio->placements[prop->model], 1);
@@ -456,7 +461,7 @@ static void studio_place_reveal(Studio *pStudio)
         const float position[3] = {
             base[0],
             base[1] + REVEAL_PRIZE_BASE + REVEAL_PRIZE_HEIGHT + 0.02f,
-            base[2] + 0.06f,
+            base[2] + 0.005f,
         };
 
         // Yaw towards the eye. Our cameras are near enough level that turning
@@ -639,12 +644,12 @@ bool studio_init(Studio *pStudio)
                      &pStudio->phoneRing, "Ring", true);
     scene_anim_start(&pStudio->models[StudioModel_Banker],
                      &pStudio->bankerIdle, "Idle", true);
-    // Looping, but never advanced by the clock: the lid is scrubbed to wherever
-    // the reveal beat has got to, in studio_update. It has to be marked looping
-    // even so, because t3d stops a non-looping animation the moment it reaches
-    // its end and then nothing writes the pose again.
+    // A one-shot: it plays once per reveal and holds its last pose, and
+    // scene_anim_rewind starts it again. It must not loop -- the clip is
+    // shorter than the beat, so a looping lid would slam shut again while the
+    // camera is still on it.
     scene_anim_start(&pStudio->models[StudioModel_CaseReveal],
-                     &pStudio->caseOpen, "Open", true);
+                     &pStudio->caseOpen, "Open", false);
 
     // The camera starts where it is, not somewhere else: without this the
     // first frame blends in from an all-zero shot inside the floor.

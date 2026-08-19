@@ -601,6 +601,26 @@ consistent and the result was a D-pad that went somewhere other than where it
 pointed — reported by a player, not by a test, because nothing in either half
 was wrong on its own.
 
+**A bone that drives half of what it should looks like the whole object is
+deforming.** The case lid was built as the front half of a box and the body as
+the back half, so the two met at y = 0 and every vertex on that plane was as
+much lid as body. `bind` assigns one bone per vertex, so half the lid ended up
+weighted to the root -- and the lid then stretched open rather than swinging,
+which reads as the entire case deforming into an open shape. The lid is now a
+separate slab with a gap between it and the body, so the weighting is
+unambiguous. The general rule: if two parts move relative to each other, they
+must not share a plane.
+
+**Three hinges before one read.** The animation being correct is not the same
+as the animation being visible, and the first two versions were both correct.
+Hinged at the top the lid swings up into the camera, which is almost pure
+foreshortening -- it changes size rather than appearing to move. Hinged at the
+left it swings into the assistant standing on that side and ends edge-on: a
+one-pixel sliver behind a person. Hinged at the bottom, falling towards the
+viewer, the whole face of the lid rotates through the frame. Rendering the
+action straight out of Blender is what settled it, in about a minute; three
+rounds of squinting at emulator screenshots had settled nothing.
+
 **A decal needs clearance measured in scene units.** The case number plate was
 authored 0.062 Blender units off a face that ends at 0.055 — seven thousandths
 of a unit, which is four tenths of a scene unit, which is far below what a

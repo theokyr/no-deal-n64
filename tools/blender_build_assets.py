@@ -382,46 +382,72 @@ def build_case_reveal(textures):
     at once. So the grid draws the cheap static case, and the one case being
     opened is drawn as this instead, in the same place.
 
-    The lid hinges at the top front edge and swings up and towards the camera,
-    which is the motion the show uses and the one that does not put the lid
-    between the camera and the inside of the case.
+    Two things about the construction are load-bearing.
+
+    **The lid shares no plane with the body.** It is a separate slab standing
+    just proud of the front, and the body is open at the front behind it. Built
+    the obvious way -- front half of a box for the lid, back half for the body
+    -- the two halves meet at y = 0, and every vertex on that plane is as much
+    lid as body. `bind` has to pick one, so half the lid ends up weighted to
+    the root bone, and the lid then stretches open instead of swinging: it
+    reads as the whole case deforming into an open shape rather than as a lid
+    coming off. The gap here is 0.003, which is a fifth of a scene unit and
+    invisible, and it makes the weighting unambiguous.
+
+    **It hinges at the bottom and falls towards the viewer.** Two earlier
+    versions did not read at all. Hinged at the top it swings up into the
+    camera, which is almost pure foreshortening -- the lid changes size rather
+    than visibly moving. Hinged at the left it swings into the assistant, who
+    stands on that side, and ends edge-on to the camera: a one-pixel sliver
+    behind a person. Falling forward from the bottom edge, the whole face of
+    the lid rotates through the frame in full view of a camera that is above
+    and in front, which is the only one of the three that looks like a case
+    being opened.
     """
     half = CASE_THICKNESS / 2.0
+    lid_back = -(half + 0.003)
+    lid_front = -(half + 0.015)
+    lid_mid = (lid_front + lid_back) / 2.0
 
+    # A pose rotation is expressed in the bone's own frame, where Y runs along
+    # the bone. So the bone is laid along the hinge -- the bottom front edge,
+    # pointing +X -- and a rotation about its local Y is then a rotation about
+    # world X, which is the lid falling forward.
     armature = make_armature("case_reveal_rig", [
         ("root", (0, 0, 0), (0, 0, 0.1), None),
-        ("lid", (0, -half, CASE_HEIGHT), (0, -half, CASE_HEIGHT + 0.1), "root"),
+        ("lid", (0, lid_mid, 0), (0.1, lid_mid, 0), "root"),
     ])
 
     geometry = Geometry()
-    # The back half is a tray, open at the front so there is an inside to see.
-    geometry.box((0, half / 2, CASE_HEIGHT / 2), (CASE_WIDTH, half, CASE_HEIGHT),
+    # The case, open at the front so there is an inside for a prize to be in.
+    geometry.box((0, 0, CASE_HEIGHT / 2), (CASE_WIDTH, CASE_THICKNESS, CASE_HEIGHT),
                  (0, 32, 64, 32), skip=("front", "bottom"))
-    # The front half is the lid, and rides the lid bone.
-    geometry.box((0, -half / 2, CASE_HEIGHT / 2), (CASE_WIDTH, half, CASE_HEIGHT),
-                 (0, 32, 64, 32), skip=("back",))
-    front = -CASE_THICKNESS / 2 - 0.006
-    geometry.quad((-0.075, front, CASE_HEIGHT + 0.005), (0.075, front, CASE_HEIGHT + 0.005),
-                  (0.075, front, CASE_HEIGHT + 0.075), (-0.075, front, CASE_HEIGHT + 0.075),
+    geometry.box((0, lid_mid, CASE_HEIGHT / 2),
+                 (CASE_WIDTH, lid_back - lid_front, CASE_HEIGHT), (0, 32, 64, 32))
+    # The handle stays on the body. Put it on the lid and it ends up lying on
+    # the floor of an open case, which is not where a handle goes.
+    handle = -0.02
+    geometry.quad((-0.075, handle, CASE_HEIGHT + 0.005), (0.075, handle, CASE_HEIGHT + 0.005),
+                  (0.075, handle, CASE_HEIGHT + 0.075), (-0.075, handle, CASE_HEIGHT + 0.075),
                   (0, 24, 64, 16))
 
     case = make_object("case_reveal", geometry,
                        make_material("case", textures, texture="case.png"))
-    # Everything in front of the middle of the case is lid, including the
-    # handle plate that stands proud of the top.
-    bind(case, armature, lambda co: "lid" if co.y < -0.001 else "root")
+    # Unambiguous: nothing in the body reaches past -half, and nothing in the
+    # lid comes back to it.
+    bind(case, armature, lambda co: "lid" if co.y < -(half + 0.001) else "root")
 
-    # Closed is the rest pose, so there is no "Closed" action to play. The lid
-    # snaps off the catch and then swings, rather than easing the whole way --
-    # a lid that opens at a constant rate reads as a hatch, not a latch.
+    # Closed is the rest pose, so there is no "Closed" action. The catch lets
+    # go, the lid swings, and it settles -- a lid that opens at a constant rate
+    # reads as a hatch rather than as a latch.
     make_action(armature, "Open", {
         "lid": [
             (1, None, (0, 0, 0), None),
-            (5, None, (-18, 0, 0), None),
-            (20, None, (-100, 0, 0), None),
-            (26, None, (-93, 0, 0), None),
-            (32, None, (-96, 0, 0), None),
-        ]}, 32)
+            (7, None, (0, 12, 0), None),
+            (26, None, (0, 104, 0), None),
+            (32, None, (0, 95, 0), None),
+            (38, None, (0, 99, 0), None),
+        ]}, 38)
 
 
 # The value board's atlas geometry, the other half of the agreement with
