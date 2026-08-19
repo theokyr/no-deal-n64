@@ -436,6 +436,38 @@ Two consequences worth keeping straight:
   the console is actually PAL, and it is applied rather than saved because
   nothing in this game persists anything.
 
+## The emulator is not a performance reference
+
+`ares` reports this game's shots at about 16 900 µs — at vsync. A PAL console
+does 24 000 – 29 000 µs of work on the same shots, so **`ares` is roughly 1.6×
+optimistic and the error runs the wrong way**. It is fine for "does it draw",
+"does it crash" and "does it sound right"; it cannot tell you whether a frame
+fits.
+
+Three defects in a row were invisible under emulation and obvious in a living
+room, so a change that touches rendering or audio is not verified until it has
+run on hardware:
+
+- the banker's office z-fighting the wall behind it (depth precision),
+- a detuned trumpet (single-cycle sample loops),
+- missing snare hits (voice stealing).
+
+The ROM answers for itself in two places. `L` shows an overlay with frame time,
+the real vsync period, the refresh rate read back from the VI, the voice count,
+the achieved audio rate and whether the USB log found a cart. And
+`debug_init_usblog()` streams the same `perf:` and `sound:` lines to a flashcart:
+
+```bash
+UNFLoader -b -r no-deal.z64 -d          # upload and attach
+UNFLoader -b -d                         # attach to a ROM already running
+```
+
+**Run it under a pty** — `script -qec "UNFLoader ..." /dev/null`. Given a plain
+pipe, UNFLoader prints nothing at all and its `-d <file>` writes an empty file,
+which looks exactly like a ROM that is not transmitting. Uploading needs the
+cart back at its own menu, so each build costs a console reset; attaching to a
+running ROM does not.
+
 ## Known hazards
 
 Real defects still in the tree. Do not "helpfully" paper over them mid-task, but

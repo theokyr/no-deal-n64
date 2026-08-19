@@ -147,6 +147,38 @@ So the honest state of the budget question is unchanged and better bounded:
 nothing here is a hardware number, but the game now measures itself per shot,
 and one shot at 1.5× the others was found and fixed by doing so.
 
+**Measured on real hardware, at last (2026-08-19).** An EverDrive64 X7 in a PAL
+console, read off the on-screen overlay (`L`) and confirmed against the ROM's
+own `perf:` stream over the cart's USB link:
+
+| Camera | PAL, 50 Hz (vsync 20 031) | PAL60 (vsync 16 715) |
+|---|---:|---:|
+| C6 menu — **with music** | 26 854 | 24 320 |
+| C1 wide grid — **silent** | 28 804 | 27 115 |
+
+The live USB stream on C1 held 27 200 – 28 100 µs, about 36.6 fps, without
+drifting.
+
+Three things follow, and the first two are uncomfortable.
+
+**Every number above this paragraph is optimistic by roughly 1.6×.** `ares`
+reported the same shots at about 16 900 µs — at vsync, "kept up". The console
+does 24–29 ms of work per frame. This section always said its figures were not
+hardware numbers; it turns out they were not even close ones, and the direction
+of the error is the bad one.
+
+**The game has never held its refresh rate on hardware.** Not since the set was
+built, and not because of the audio: the silent board shot is the *most*
+expensive of the two, 2.5 ms dearer than the menu with a four-part arrangement
+playing. Audio is a passenger here. Whatever is costing 27 ms is geometry, fill
+rate, or both, and finding out which is a separate piece of work.
+
+**A shot's cost barely moves with the refresh rate**, which is what a
+work-bound frame looks like: the game is not waiting for vsync, it is missing
+it. The menu is 2.5 ms cheaper under PAL60 than PAL50, most likely because a
+50 Hz field carries more scanlines and the VI steals more RDRAM bandwidth from
+the RDP to fetch them.
+
 Priorities, which hold regardless of the real number:
 
 1. The 26 cases must share one texture and one recorded display list.
@@ -442,13 +474,15 @@ docs/
 
 ## 10. Open questions
 
-1. What is the real triangle budget? (`rspq_profile`, or hardware.) Still open,
-   but now measured per camera and bounded on one side: see the table in
-   section 3. Every shot in the finished game holds vsync under ares, and the
-   one that did not was found by measuring rather than by looking.
-2. Do two-digit case numbers read at 24 px on a CRT? (M3, hardware.) Still
-   open, and now the only thing standing between the number atlas and being
-   finished — it is legible in the emulator.
+1. What is the real triangle budget? **Answered on the wrong side of the
+   question (2026-08-19): whatever it is, we are over it.** A PAL console runs
+   the wide grid at 36.6 fps and the menu at 37–41, silent. See the hardware
+   table in section 3. What is still open is *why* — triangles, fill rate,
+   texture loads or overdraw — and that wants `rspq_profile` and an in-ROM
+   way to switch parts of the set off, since every upload costs a console
+   reset.
+2. Do two-digit case numbers read at 24 px on a CRT? **Answered: yes.** Legible
+   on a PAL console over RGB, in the wide grid shot, photographed 2026-08-19.
 3. ~~Can the two "models" be full 3D characters, or do they stay billboards?~~
    **Answered: full 3D.** They are the female source character at 299
    triangles, the same cost as the host, and two of them fit. If the budget
