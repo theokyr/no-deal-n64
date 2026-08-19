@@ -13,6 +13,9 @@ several conventions that are invisible until you break them.
 make            # -> no-deal.z64 (region-free)
 make test       # host-side tests for the rules; no N64 toolchain needed
 make models     # regenerate assets/models/*.glb from .blend (needs Blender)
+make textures   # regenerate the placeholder model textures (needs Python + PIL)
+make blends     # regenerate every .blend from scratch -- DESTRUCTIVE
+make emu        # boot the ROM headlessly and capture frames
 make clean
 ```
 
@@ -41,7 +44,8 @@ Do not add a build system, package manager, or dependency. The Makefile plus
 | `src/state/state.c/.h` | `State`: which screen is active + one state pointer per screen. |
 | `src/screens/screen_*.c/.h` | One screen each: menu, playing, high scores, settings. |
 | `src/screens/views/playing/view_*.c/.h` | Sub-views of the playing screen (grid rendering + cursor input). |
-| `src/scene/scene.c/.h` | Tiny3D wrapper: camera, lighting, model load/draw. |
+| `src/scene/scene.c/.h` | Tiny3D wrapper: camera, lighting, models, instances, animation. |
+| `src/scene/studio.c/.h` | The set: every 3D asset, loaded once and placed once. |
 | `src/rendering.h` | Screen and box-sprite dimensions. |
 | `src/fonts.h` | Font id and the `FONT_SIZE_*` aliases. |
 | `tests/test_nodeal.c` | Host tests for `src/logic` and `src/ui`. |
@@ -49,6 +53,7 @@ Do not add a build system, package manager, or dependency. The Makefile plus
 | `assets/models/` | `.blend` sources, committed `.glb` build inputs, textures. |
 | `tools/*.py` | Headless Blender scripts. |
 | `docs/v2-presentation.md` | The 3D plan: renderer choice, limits, assets, milestones. |
+| `docs/authoring.md` | **Read this before touching art.** What a .blend must contain. |
 | `filesystem/` | **Generated** ROM filesystem. Never commit or edit; `make clean` deletes it. |
 
 ## The one architectural rule
@@ -175,21 +180,51 @@ confirm (`noDealConfirmNeeded`).
 
 Read `docs/v2-presentation.md` before doing 3D work; it records why Tiny3D was
 chosen over libdragon's OpenGL, the verified hardware limits, and the milestone
-order. Three things that will otherwise cost you an afternoon:
+order. Read `docs/authoring.md` before touching an asset. What follows is the
+list of things that will otherwise cost you an afternoon — most of them already
+have.
 
-- **Models carry geometry only.** They are converted with `--ignore-materials`,
-  because Tiny3D's importer hard-errors on materials without Fast64 custom
-  properties. Textures ship separately as `.sprite` and are bound in
-  `scene_model_draw`.
-- **A material-less model must set the RSP draw flags itself.** This one cost an
-  afternoon and produced a silent, total rendering failure. `--ignore-materials`
-  writes a zeroed material, and `t3d_model_draw_material()` skips its whole body
-  when `colorCombiner == 0` — including the `t3d_state_set_drawflags()` call that
-  tells the RSP which vertex attributes to emit. Without it the RSP hands the RDP
-  triangles in a format the current RDP mode does not expect, and **the RDP
-  wedges: no assertion, no crash dump, nothing drawn for the rest of the run**,
-  and the screen shows uninitialised framebuffer noise. `scene_model_draw` sets
-  the flags explicitly; keep it that way for any new draw path.
+- **Materials carry Fast64 data, and we write it.** Tiny3D's importer reads its
+  render state out of an `f3d_mat` object in the glTF material's `extras`, and
+  hard-errors without one. `tools/blender_f3d.py` writes that object; every
+  material in every `.blend` must have one, and `tools/blender_export_gltf.py`
+  checks before exporting so the failure names the object rather than being a
+  C++ exception. The converter then sets up combiners, tiles and draw flags
+  itself, and records a `rom:/<name>.sprite` path that Tiny3D loads and caches
+  at runtime — so two models sharing a texture atlas share one copy of it.
+- **`--ignore-materials` is not an option, whatever it looks like.** It writes a
+  zero-initialised material, with two silent consequences. First,
+  `t3d_model_draw_material()` gates its whole body on `colorCombiner != 0`,
+  including the `t3d_state_set_drawflags()` call that tells the RSP which vertex
+  attributes to emit — without which **the RDP wedges: no assertion, no crash
+  dump, nothing drawn for the rest of the run**, and the screen shows
+  uninitialised framebuffer noise. Second, the converter bakes UVs as
+  `uv * texSize * 32` and an ignored material has no texture size, so every UV
+  collapses to zero and the model renders as one flat colour. Both were worked
+  around for a while; the fix was to stop using the flag.
+- **The alpha half of a colour combiner has no "one" input.** The RDP computes
+  `(A - B) * C + D` in both halves, but the alpha multiplier slot cannot be 1,
+  so passing a value through unchanged means putting it in `D` and zeroing the
+  rest. Written the obvious way — `A = TEX0`, `C = 0` — alpha is 0 everywhere,
+  which is invisible for cutout materials and harmless for opaque ones. It
+  presents as a transparency bug rather than a combiner bug.
+- **A tile window moves backwards through a texture.** The RDP addresses a
+  texture as `S - origin`, so raising the tile origin samples *earlier* in it.
+  Models that pick a cell out of an atlas at draw time — case numbers, button
+  labels — are therefore authored with their UVs on the **last** cell they will
+  ever need, and the window slides back from there. Authored on the first cell
+  instead, they sample out of range and draw nothing at all, with no error
+  anywhere. `scene_atlas_window` and the `SCENE_*_ANCHOR_*` constants in
+  `src/scene/scene.h` are one half of that agreement; `tools/blender_build_assets.py`
+  is the other, and the two sets of numbers have to stay equal.
+- **Animation is skeletal or it does not exist.** The converter reads glTF
+  animation channels that target a bone and silently drops every other kind, so
+  an object-level keyframe in Blender converts cleanly and animates nothing.
+  Even the telephone has a two-bone rig. A model with an armature must also be
+  drawn through a `T3DSkeleton` even when nothing is animating it, because its
+  rest pose lives in the skeleton rather than in the vertices. A model with
+  animation also emits `<name>.<n>.sdata` files beside the `.t3dm`, which are
+  streamed from ROM at playback time and must reach the filesystem uncompressed.
 - **World units are not Blender units.** `gltf_to_t3d` stores positions as
   `int16` equal to Blender units × `--base-scale` (64), and t3d uses those
   integers directly as world units. A character exported 1.8 Blender units tall
@@ -199,19 +234,17 @@ order. Three things that will otherwise cost you an afternoon:
   enforces it.
 - **Keep the near plane well clear of the geometry.** A near plane near zero
   makes t3d emit triangles whose screen coordinates overflow, which is another
-  way to wedge the RDP silently. `SCENE_NEAR_PLANE` is 20 units.
-- **UVs are lost with `--ignore-materials`.** The converter bakes texture
-  coordinates as `uv * texSize * 32`, and an ignored material has no texture
-  size, so every UV collapses to zero and the model samples a single texel — it
-  renders as one flat colour. Fixing this needs Fast64-compatible material data
-  in the glTF, not a C-side change. Tracked in `docs/v2-presentation.md`.
-- **There is no instancing.** 26 briefcases means one recorded display list and
-  26 matrices, not 26 models.
+  way to wedge the RDP silently. `SCENE_NEAR_PLANE` is 30 units.
+- **There is no instancing.** 26 briefcases means one mesh and 26 matrices, not
+  26 models. `scene_model_draw_all` walks the model's objects and applies each
+  material once for the whole batch; calling `t3d_model_draw` per copy instead
+  re-uploads the texture to the RDP twenty-six times a frame.
 - **rdpq cannot see t3d's triangles.** t3d feeds the RDP from the RSP, so rdpq's
   state tracker does not know the RDP is busy and will not insert its usual
   syncs. `scene_begin_2d()` issues `rdpq_sync_pipe()`/`rdpq_sync_tile()` before
-  touching RDP state for the 2D pass; jam projects that skip this report crashes
-  on real hardware.
+  touching RDP state for the 2D pass, and `scene_atlas_window()` syncs before
+  changing a tile mid-batch; jam projects that skip this report crashes on real
+  hardware.
 
 Also note `bpy` collections return a **fresh Python wrapper on every access**, so
 `node is saved_node` is `False` for the same node. The Blender scripts compare by
@@ -219,11 +252,21 @@ name; doing otherwise silently deletes the wrong datablock.
 
 ## Assets
 
+Read `docs/authoring.md` before changing any 3D asset; it is the artist-facing
+half of the 3D section above.
+
 The ROM filesystem is generated from `assets/` by the Makefile — PNGs become
 `.sprite` via `mksprite`, `Pacifico-Regular.ttf` becomes `font.font64` via
 `mkfont` (note the rename; the code loads `rom://font.font64`). Drop a new PNG
 in `assets/` and it is packed automatically; no Makefile edit needed. Load with
 `sprite_load("rom://name.sprite")` and free with `sprite_free`.
+
+Model assets go through a second set of rules: `assets/models/*.png` becomes a
+`.sprite` at `--format CI4` rather than `AUTO` (a 64x64 CI4 texture is 2 KB of
+pixels plus a 2 KB palette, which is the RDP's entire texture memory, and AUTO
+picks RGBA16 and does not fit), and `assets/models/*.glb` becomes a `.t3dm`.
+Model textures are never loaded by our code -- each `.t3dm` names its own, and
+Tiny3D loads and caches it.
 
 `.psd` files are the editable originals and are not part of the build. The
 stale `assets/*.sprite` files predate the pipeline and are ignored — sprites are
