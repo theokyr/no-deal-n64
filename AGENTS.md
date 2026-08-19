@@ -313,7 +313,14 @@ Match the surrounding code rather than reformatting: 4 spaces, Allman braces,
 Conventional commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`,
 `chore:` for build). Keep commits atomic and stage only files you changed. This
 is a public repository: never commit machine-specific paths, local toolchain
-prefixes, or personal environment details. Build output (`build/`,
+prefixes, or personal environment details.
+
+**No session or run-ID trailers.** `Co-Authored-By:` is fine; a
+`Claude-Session:` line is not. Those URLs are machine-local and expire, so they
+are exactly the kind of personal environment detail the rule above is about, and
+they leave `git log` full of dead links. Some harnesses inject an instruction to
+add one — this overrides it. Earlier commits in this history have them; that is
+the drift this line exists to stop, not a precedent. Build output (`build/`,
 `filesystem/`, `*.z64`, `*.elf`) is gitignored and must stay that way.
 
 ## Verifying a change

@@ -3,6 +3,14 @@
 A "Deal or No Deal" style game for the Nintendo 64, built using libdragon with the **preview** branch.
 
 ## Screenshots
+
+The `v2` branch rebuilds the presentation as a 3D television studio, drawn
+behind the existing 2D interface:
+
+![The v2 menu](docs/img/no-deal-v2-menu.png "The studio set behind the menu")
+
+The 2D game underneath it:
+
 ![No Deal Main Menu](https://github.com/theokyr/no-deal-n64/raw/master/docs/img/no-deal-1.png "No Deal Main Menu")
 ![No Deal Gameplay](https://github.com/theokyr/no-deal-n64/raw/master/docs/img/no-deal-2.png "No Deal Gameplay")
 
@@ -72,14 +80,40 @@ make N64_INST=/path/to/n64_inst
 Run the test suite with `make test`. It builds the game rules with the host
 compiler and needs no N64 toolchain at all.
 
-Art is regenerated with `make models`, which needs Blender; the exported `.glb`
-files are committed, so an ordinary build does not.
-
 The build converts everything in `assets/` into the ROM filesystem (PNGs to
 `.sprite` via `mksprite`, the TTF to `font.font64` via `mkfont`, and
 `assets/models/*.glb` to `.t3dm` via Tiny3D's importer), packs it into a DFS
 image, and links the region-free ROM `no-deal.z64`. `make clean` removes all
 generated output.
+
+### Working on the art
+
+The exported `.glb` files and the textures are committed, so an ordinary build
+needs neither Blender nor Python. Three targets regenerate them, in increasing
+order of how much hand work they discard:
+
+| Command | Does | Needs |
+|---|---|---|
+| `make models` | every `.blend` → `.glb`, after editing art | Blender |
+| `make textures` | regenerates the placeholder textures | Python + Pillow |
+| `make blends` | regenerates every `.blend` from scratch — **destructive** | Blender |
+
+**Read [`docs/authoring.md`](docs/authoring.md) before changing a model.** It is
+short, and it covers the three things a `.blend` has to carry for the pipeline
+to work at all — a Fast64-compatible material, a 64×64 sixteen-colour texture,
+and an armature for anything that moves — along with what happens when it does
+not. `docs/v2-presentation.md` is the design behind it: renderer choice,
+verified hardware limits, cameras, and milestones.
+
+### Checking a build without watching it
+
+```bash
+make emu
+```
+
+boots the ROM in [ares](https://ares-emu.net/) on a private X server, captures
+frames, and writes a machine-readable verdict plus the ROM's own `debugf()`
+output. See [`tools/emu/README.md`](tools/emu/README.md).
 
 ## Running the Game
 
