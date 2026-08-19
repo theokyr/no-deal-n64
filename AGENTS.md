@@ -539,6 +539,19 @@ the drift this line exists to stop, not a precedent. Build output (`build/`,
 3. Boot the ROM in an emulator (ares, mupen64plus, simple64) or on hardware for
    anything presentation-side, since no test covers rendering.
 
+When scripting `make emu`, note that **the menu is driven by A, not Start** —
+Start only commits the case the player has picked, one screen later. A script
+that opens with `start` wastes it on the menu and then commits nothing, which
+looks exactly like a broken Start binding and is not. A working run into the
+banker's call is:
+
+```
+--keys "a, wait 1200, a, wait 700, start, wait 1200, a, wait 800, a, wait 800, ..."
+```
+
+i.e. A to leave the menu, A to pick a case, Start to keep it, then two A presses
+per case — one to open it, one to skip the reveal.
+
 State plainly which of these you actually ran. Do not describe a change as
 verified on the strength of a clean compile.
 
