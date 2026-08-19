@@ -1,168 +1,92 @@
 #include "view_starting_box_selection.h"
-#include <rdpq.h> // Include RDPQ
-#include "../../../fonts.h" // Include font definitions
+#include <rdpq.h>
+#include "../../../fonts.h"
+#include "../../../rendering.h"
+#include "../../../ui/grid.h"
 
-// Define font ID (assuming it's 1 as set in game.c)
-// #define FONT_PACIFICO 1 // Removed, using fonts.h
+// Shared by both playing views: walks the grid, blitting a box per cell and its
+// number on top. Returns nothing; the caller draws the cursor afterwards.
+void view_boxes_draw_grid(ScreenPlayingState *pScreenState, sprite_t *box_unsealed, sprite_t *box_sealed)
+{
+    const GridLayout layout = screen_playing_grid(pScreenState);
+    const int cells = screen_playing_cell_count(pScreenState);
 
-// Remove helper function, moved to screen_playing.c
-/*
-static bool is_starting_box_cursor_valid(int cursorIndex) {
-    return cursorIndex >= 0 && cursorIndex < NUM_BOXES;
+    for (int cell = 0; cell < cells; ++cell)
+    {
+        int boxIndex = screen_playing_box_at_cell(pScreenState, cell);
+        if (boxIndex < 0) continue;
+
+        const NoDealBox *box = &pScreenState->game.boxes[boxIndex];
+
+        int x, y;
+        if (!grid_cell_position(&layout, cell, &x, &y)) continue;
+
+        rdpq_sprite_blit(box->isOpen ? box_unsealed : box_sealed, x, y, NULL);
+
+        if (box->isOpen) continue; // no number on an opened box
+
+        int textX = x + (box->number < 10 ? TEXT_BOX_OFFSET_X_ONE_DIGIT : TEXT_BOX_OFFSET_X_TWO_DIGITS);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, y + TEXT_BOX_OFFSET_Y, "^00%d", box->number);
+    }
 }
-*/
 
-// Use ScreenPlayingState* from the struct definition now
+// Draws the cursor over the current cell.
+void view_boxes_draw_cursor(ScreenPlayingState *pScreenState, sprite_t *cursor)
+{
+    const GridLayout layout = screen_playing_grid(pScreenState);
+    int x, y;
+    if (!grid_cell_position(&layout, pScreenState->cursorCell, &x, &y)) return;
+    rdpq_sprite_blit(cursor, x + CURSOR_BOX_OFFSET_X, y + CURSOR_BOX_OFFSET_Y, NULL);
+}
+
+// Moves the cursor for whichever grid is on screen. Shared by both views.
+void view_boxes_move_cursor(ScreenPlayingState *pScreenState, struct controller_data keys)
+{
+    const GridLayout layout = screen_playing_grid(pScreenState);
+    const int cells = screen_playing_cell_count(pScreenState);
+    int cell = pScreenState->cursorCell;
+
+    if (keys.c[0].up)         cell = grid_move_cursor(&layout, cell, cells, GridMove_Up);
+    else if (keys.c[0].down)  cell = grid_move_cursor(&layout, cell, cells, GridMove_Down);
+    else if (keys.c[0].left)  cell = grid_move_cursor(&layout, cell, cells, GridMove_Left);
+    else if (keys.c[0].right) cell = grid_move_cursor(&layout, cell, cells, GridMove_Right);
+
+    pScreenState->cursorCell = cell;
+}
+
 void view_starting_box_selection_draw(ScreenPlayingState *pScreenState, sprite_t *box_unsealed, sprite_t *box_sealed, sprite_t *cursor)
 {
-    // Add null checks at beginning
-    if (!pScreenState || !box_sealed || !box_unsealed || !cursor) {
-        // Static string
+    if (!pScreenState || !box_sealed || !box_unsealed || !cursor)
+    {
         rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 35, 30, "^00ERROR: Invalid sprites or state.");
         return;
     }
 
-    // Static string
     rdpq_text_printf(NULL, FONT_SIZE_H2, 85, 55, "^00PLEASE SELECT A BOX");
 
-    if (pScreenState->playerBoxIndex >= 0)
+    if (pScreenState->pendingBoxIndex >= 0)
     {
-        // Get the box number directly from the selected index, boxes array still has all boxes here
-        Box *player_selection_box = &pScreenState->boxes[pScreenState->playerBoxIndex];
-
-        // Static string for label
+        const NoDealBox *selected = &pScreenState->game.boxes[pScreenState->pendingBoxIndex];
         rdpq_text_printf(NULL, FONT_SIZE_BODY, 95, 170, "^00Selected Box: ");
-        // Correct: Use "%s" for box number string
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 205, 170, "^00%d", player_selection_box->boxNumber);
-        // Static string for prompt
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 205, 170, "^00%d", selected->number);
         rdpq_text_printf(NULL, FONT_SIZE_BODY, 42, 190, "^00Press Start to begin the game!");
     }
 
-    /* Draw the boxes */
-    sprite_t *box_sprite;
-    // Draw all NUM_BOXES in the selection phase
-    for (int i = 0; i < NUM_BOXES; i++)
-    {
-        Box *box = &(pScreenState->boxes[i]);
-        // Draw the box sprite regardless of whether it's open or not (should always be sealed here)
-        if (box->isOpen)
-        {
-            box_sprite = box_unsealed; // Should not happen in selection
-        }
-        else
-        {
-            box_sprite = box_sealed;
-        }
-
-        // Use RDPQ for sprite drawing
-        rdpq_sprite_blit(box_sprite, box->posX, box->posY, NULL);
-
-        // Draw box number inside sealed box using RDPQ
-        int textX = box->posX;
-        int textY = box->posY + TEXT_BOX_OFFSET_Y;
-
-        if (box->boxNumber < 10)
-        {
-            textX = box->posX + TEXT_BOX_OFFSET_X_ONE_DIGIT;
-        }
-        else
-        {
-            textX = box->posX + TEXT_BOX_OFFSET_X_TWO_DIGITS;
-        }
-        // Correct: Use "%s" for box number string
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%d", box->boxNumber);
-
-    }
-
-    // Draw cursor based on cursorIndex using RDPQ
-    if (pScreenState->cursorIndex >= 0 && pScreenState->cursorIndex < NUM_BOXES) // Basic check for now
-    {
-       Box *box_under_cursor = &pScreenState->boxes[pScreenState->cursorIndex];
-       int cursorX = box_under_cursor->posX + CURSOR_BOX_OFFSET_X;
-       int cursorY = box_under_cursor->posY + CURSOR_BOX_OFFSET_Y;
-       rdpq_sprite_blit(cursor, cursorX, cursorY, NULL);
-    }
+    view_boxes_draw_grid(pScreenState, box_unsealed, box_sealed);
+    view_boxes_draw_cursor(pScreenState, cursor);
 }
 
 void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct controller_data keys)
 {
-    int cursorIndex = pScreenState->cursorIndex;
+    if (!pScreenState) return;
 
-    // Use constants defined in screen_playing.h
-    const int numRows = VIEW_SELECTION_NUM_ROWS;
-    const int numCols = VIEW_SELECTION_NUM_COLS;
+    view_boxes_move_cursor(pScreenState, keys);
 
-    const int currentRow = cursorIndex / numCols;
-    const int currentColumn = cursorIndex % numCols;
-
-    if (keys.c[0].up)
+    // A highlights the box under the cursor. Committing it is the screen's job,
+    // on Start, so the player can change their mind first.
+    if (keys.c[0].A)
     {
-        if (currentRow > 0)
-        {
-            cursorIndex -= numCols;
-        }
-        else
-        {
-            // Wrap to bottom row
-            cursorIndex = (numRows - 1) * numCols + currentColumn;
-        }
+        int boxIndex = screen_playing_box_at_cell(pScreenState, pScreenState->cursorCell);
+        if (boxIndex >= 0) pScreenState->pendingBoxIndex = boxIndex;
     }
-    else if (keys.c[0].down)
-    {
-        if (currentRow < numRows - 1)
-        {
-            cursorIndex += numCols;
-        }
-        else
-        {
-            // Wrap to top row
-            cursorIndex = currentColumn;
-        }
-    }
-    else if (keys.c[0].left)
-    {
-        if (currentColumn > 0)
-        {
-            cursorIndex -= 1;
-        }
-        else
-        {
-             // Wrap to rightmost column
-            cursorIndex = currentRow * numCols + (numCols - 1);
-        }
-    }
-    else if (keys.c[0].right)
-    {
-        if (currentColumn < numCols - 1)
-        {
-            cursorIndex += 1;
-        }
-        else
-        {
-            // Wrap to leftmost column
-            cursorIndex = currentRow * numCols;
-        }
-    }
-    else if (keys.c[0].A)
-    {
-        // Select the box under the cursor
-        if (cursorIndex >= 0 && cursorIndex < NUM_BOXES)
-        {
-             pScreenState->playerBoxIndex = cursorIndex;
-        }
-    }
-    else if (keys.c[0].start)
-    {
-        // Start is handled in screen_playing_input to trigger phase change
-        // Only proceed if a box has been selected.
-        if (pScreenState->playerBoxIndex >= 0) {
-             // The actual phase change is done in screen_playing.c
-             // We might set a flag here if needed, but checking playerBoxIndex >= 0 should suffice
-             // playing_state_starting_box_selection_finish(pPlayingState); // This logic moved to screen_playing_prepare_playing_boxes
-             // playing_state_change_view(pPlayingState, Playing); // This logic moved to screen_playing_change_phase
-        }
-    }
-
-    // The caller (screen_playing_input) validates the resulting index.
-    pScreenState->cursorIndex = cursorIndex;
 }

@@ -4,8 +4,8 @@
 #define SCREEN_WIDTH 320
 #define SCREEN_HEIGHT 240
 
-// Remove box dimensions, they are now in box.h
-// #define BOX_WIDTH 24
-// #define BOX_HEIGHT 16
+// Box sprite dimensions, matching assets/box_sealed.png.
+#define BOX_SPRITE_WIDTH 24
+#define BOX_SPRITE_HEIGHT 16
 
 #endif

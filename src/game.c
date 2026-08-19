@@ -29,8 +29,6 @@ void game_init()
         rdpq_text_register_font(FONT_ID_PACIFICO, fnt);
     }
 
-    boxes_seed_random();
-
     state = state_create();
 }
 
