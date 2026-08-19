@@ -112,7 +112,7 @@ typedef struct
     // closes it first. Keeping them in separate fields is what let a sting
     // survive into the menu warmup and crash the game after a deal.
     mid64player_t *music;   // on musicSynth
-    mid64player_t *cue;     // on shortCues: the warmup, or a sting
+    mid64player_t *cuePlayer;  // on shortCues: the warmup, or a sting
 
     wav64_t *effect[SoundFx_Count];
     wav64_t *loop[SoundLoop_Count];
@@ -162,18 +162,18 @@ static void sound_close_player(mid64player_t **player)
 // exactly one place that can get the ordering wrong.
 static mid64player_t *sound_play_cue(const char *path, bool loop)
 {
-    sound_close_player(&sound.cue);
+    sound_close_player(&sound.cuePlayer);
     if (!path) return NULL;
 
-    sound.cue = mid64player_load(path);
-    if (!sound.cue)
+    sound.cuePlayer = mid64player_load(path);
+    if (!sound.cuePlayer)
     {
         debugf("sound: missing %s\n", path);
         return NULL;
     }
-    mid64player_set_loop(sound.cue, loop);
-    mid64player_play(sound.cue, sf64_synth_midi_target(sound.shortCues));
-    return sound.cue;
+    mid64player_set_loop(sound.cuePlayer, loop);
+    mid64player_play(sound.cuePlayer, sf64_synth_midi_target(sound.shortCues));
+    return sound.cuePlayer;
 }
 
 static void sound_stop_music(void)
@@ -273,7 +273,7 @@ void sound_init(void)
 void sound_close(void)
 {
     sound_stop_music();
-    sound_close_player(&sound.cue);
+    sound_close_player(&sound.cuePlayer);
     sound_close_player(&sound.music);
     if (sound.shortCues) sf64_synth_close(sound.shortCues);
     for (int fx = 0; fx < SoundFx_Count; ++fx)
