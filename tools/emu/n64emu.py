@@ -44,6 +44,14 @@ REPO = Path(__file__).resolve().parents[2]
 # ares reads the keyboard with XQueryKeymap on the root window rather than X
 # events, which is why synthetic XTEST input reaches it with no focus and no
 # window manager -- and why it must be held for at least one emulated frame.
+# The deviceID is an HID::Device id, packed pathID<<32 | vendorID<<16 |
+# productID (nall/hid.hpp). ares' X11 keyboard driver sets pathID 0 and the
+# generic keyboard vendor/product 0x0000/0x0001, so the keyboard's id is 1, not
+# 0. A binding written with 0x0 parses, survives a round trip through the
+# settings file, and silently never matches a device -- indistinguishable from
+# input not working at all.
+KEYBOARD_DEVICE_ID = 1
+
 KEYS: dict[str, tuple[int, str]] = {
     # ares name      inputID  xdotool keysym
     "Escape":       (0,  "Escape"),
@@ -118,6 +126,31 @@ RE_FREEZE = re.compile(r"\[Bus::freezeUnmapped\].*")
 RE_FREEZE_PARTS = re.compile(r"area:\s*(0x[0-9a-fA-F]+)\s*\(PC:\s*([0-9a-fA-F]+)\)")
 RE_ASSERT = re.compile(r"(?:^|\s)(\S+:\d+):.*Assertion `([^']*)' failed")
 RE_UNUSUAL = re.compile(r"\[unusual\]\s*(.*)")
+
+
+def to_bml(flat: dict[str, str]) -> str:
+    """Serialise {"a/b": "v"} as the indented BML tree ares reads."""
+    tree: dict = {}
+    for path, value in flat.items():
+        node = tree
+        parts = path.split("/")
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+
+    lines: list[str] = []
+
+    def emit(node: dict, depth: int) -> None:
+        for key, value in node.items():
+            pad = "  " * depth
+            if isinstance(value, dict):
+                lines.append(f"{pad}{key}")
+                emit(value, depth + 1)
+            else:
+                lines.append(f"{pad}{key}: {value}")
+
+    emit(tree, 0)
+    return "\n".join(lines) + "\n"
 
 
 def die(message: str, code: int = 3) -> None:
@@ -204,6 +237,7 @@ class Ares:
         self.rom, self.run_dir, self.display, self.args = rom, run_dir, display, args
         self.proc: subprocess.Popen | None = None
         self.window: str | None = None
+        self.presses: list[subprocess.Popen] = []
         self.log = run_dir / "ares.log"
 
     def settings(self, engine: str) -> dict[str, str]:
@@ -212,12 +246,25 @@ class Ares:
         for path in (home, shots):
             path.mkdir(parents=True, exist_ok=True)
         settings = {
-            # Never open an audio device: this runs beside somebody's work.
+            # ares fills a *missing* key with a zero/empty default rather than
+            # its normal one, and an empty Input/Driver means no input devices
+            # exist at all -- so every key that matters is named here, not left
+            # out. Never open an audio device: this runs beside somebody's work.
             "Audio/Driver": "None",
+            "Audio/Frequency": "48000",
+            "Audio/Latency": "20",
+            "Input/Driver": "SDL",
             # With no window manager the window never gains focus, and ares
             # pauses a defocused emulator by default.
             "Input/Defocus": "Allow",
             "Video/Driver": "OpenGL 3.2",
+            "Video/Format": "ARGB24",
+            "Video/Output": "Scale",
+            "Video/FixedScale": "1",
+            "Video/AspectCorrectionMode": "Standard",
+            "Video/AdaptiveSizing": "true",
+            "Boot/Prefer": "NTSC-U",
+            "Nintendo64/ExpansionPak": "true",
             "Video/WindowWidth": str(self.args.width),
             "Video/WindowHeight": str(self.args.height),
             "Video/Shader": "None",
@@ -237,7 +284,8 @@ class Ares:
             "Paths/Screenshots": f"{shots}{os.sep}",
         }
         for alias, (pad_input, key) in BUTTONS.items():
-            settings[f"{PAD}/{pad_input}"] = f"0x0/0/{KEYS[key][0]};;"
+            settings[f"{PAD}/{pad_input}"] = \
+                f"0x{KEYBOARD_DEVICE_ID:x}/0/{KEYS[key][0]};;"
         if self.args.gdb:
             settings["DebugServer/Enabled"] = "true"
             settings["DebugServer/Port"] = str(self.args.gdb_port)
@@ -248,15 +296,20 @@ class Ares:
         return settings
 
     def start(self, engine: str) -> None:
+        # Everything goes through the settings file rather than --setting,
+        # because ares silently ignores --setting for input bindings: the pad
+        # mappings are built from the file at startup, and an override supplied
+        # that way never reaches them -- ares writes ";;" straight back out.
+        settings_file = self.run_dir / "settings.bml"
+        settings_file.write_text(to_bml(self.settings(engine)), encoding="utf-8")
+
         cmd = [
             self.args.ares,
-            "--settings-file", str(self.run_dir / "settings.bml"),
+            "--settings-file", str(settings_file),
             "--system", "Nintendo 64",
             "--kiosk",              # no menu bar in the captures; implies no file prompt
+            str(self.rom),
         ]
-        for key, value in self.settings(engine).items():
-            cmd += ["--setting", f"{key}={value}"]
-        cmd.append(str(self.rom))
         (self.run_dir / "ares-command.txt").write_text(
             "\n".join(cmd) + "\n", encoding="utf-8")
 
@@ -302,11 +355,30 @@ class Ares:
         return None
 
     def press(self, alias: str, hold_ms: int) -> None:
+        """Hold a button for hold_ms without blocking the timeline.
+
+        The whole press must happen inside ONE xdotool process. The X server
+        releases keys injected with XTEST when the injecting client disconnects,
+        so `xdotool keydown k` in its own process presses and instantly releases
+        the key and the emulator never sees it -- verified with XQueryKeymap,
+        which is how ares reads the keyboard. One keydown/sleep/keyup
+        invocation holds it; running it in the background lets frames be
+        captured while the button is down.
+        """
         keysym = KEYS[BUTTONS[alias][1]][1]
-        # One invocation: xdotool holds the key across frames itself, so the
-        # emulator's per-frame XQueryKeymap poll cannot miss it.
-        run(["xdotool", "keydown", keysym, "sleep", f"{hold_ms / 1000:.3f}",
-             "keyup", keysym], env=dict(os.environ, DISPLAY=self.display))
+        self.presses.append(subprocess.Popen(
+            ["xdotool", "keydown", keysym, "sleep", f"{hold_ms / 1000:.3f}",
+             "keyup", keysym],
+            env=dict(os.environ, DISPLAY=self.display),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def finish_presses(self) -> None:
+        for press in self.presses:
+            try:
+                press.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                press.kill()
+        self.presses.clear()
 
     def capture(self, path: Path) -> dict | None:
         if not self.window:
@@ -375,9 +447,17 @@ def parse_script(script: str, start: float, hold_ms: int, gap_ms: int) -> list[t
 
     Waits are milliseconds. The script's own timing decides when each event
     lands, so the whole run is one sorted timeline rather than nested sleeps.
+
+    Note that a tap or a hold has finished -- key released -- before the next
+    event runs, so a "shot" after one shows the state *after* the press, never
+    the button held down. To capture a frame mid-press, drive it by hand:
+    "keydown a, wait 200, shot, keyup a".
     """
     events: list[tuple] = []
     clock = start
+    # keydown/keyup are paired into one held press, because a press has to live
+    # inside a single xdotool process to survive at all -- see Ares.press().
+    pending: dict[str, float] = {}
     for raw in re.split(r"[,;]", script):
         token = raw.strip()
         if not token:
@@ -391,6 +471,24 @@ def parse_script(script: str, start: float, hold_ms: int, gap_ms: int) -> list[t
         elif head == "shot":
             label = parts[1] if len(parts) > 1 else None
             events.append((clock, "shot", label))
+        elif head in ("keydown", "keyup"):
+            if len(parts) != 2 or parts[1].lower() not in BUTTONS:
+                die(f"input script: '{head} <button>' expected, got {token!r}")
+            alias = parts[1].lower()
+            if head == "keydown":
+                if alias in pending:
+                    die(f"input script: {alias!r} is already held down")
+                pending[alias] = clock
+            else:
+                if alias not in pending:
+                    die(f"input script: 'keyup {alias}' with no matching keydown")
+                held_for = clock - pending.pop(alias)
+                if held_for < 0.05:
+                    die(f"input script: {alias!r} would be held for "
+                        f"{held_for * 1000:.0f}ms; add a 'wait' so the emulator "
+                        "sees at least one frame with it down")
+                events.append((clock - held_for, "press",
+                               (alias, int(round(held_for * 1000)))))
         elif head == "hold":
             if len(parts) != 3 or parts[1].lower() not in BUTTONS or not parts[2].isdigit():
                 die(f"input script: 'hold <button> <ms>' expected, got {token!r}")
@@ -408,6 +506,11 @@ def parse_script(script: str, start: float, hold_ms: int, gap_ms: int) -> list[t
         else:
             die(f"input script: unknown button {head!r}; "
                 f"known: {', '.join(sorted(BUTTONS))}")
+
+    # Anything still held at the end of the script is released with it.
+    for alias, down_at in pending.items():
+        held_for = max(clock - down_at, 0.1)
+        events.append((down_at, "press", (alias, int(round(held_for * 1000)))))
     return events
 
 
@@ -636,6 +739,7 @@ def play(rom: Path, elf: Path, run_dir: Path, engine: str,
                 elif kind == "press":
                     alias, hold = payload
                     emulator.press(alias, hold)
+
             else:
                 remaining = end - (time.monotonic() - started)
                 if remaining > 0:
@@ -647,6 +751,7 @@ def play(rom: Path, elf: Path, run_dir: Path, engine: str,
                         shots.append(info)
                 else:
                     status = "died"
+        emulator.finish_presses()
         exit_code = emulator.stop()
     finally:
         emulator.stop()

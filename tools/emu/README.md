@@ -69,6 +69,9 @@ that the picture is correct — look at the PNG before believing a frame is righ
 Buttons: `a b start z l r`, `up down left right` (D-pad), `cup cdown cleft
 cright`, `sup sdown sleft sright` (analog stick). `shot` captures at that point
 in the script, `hold <button> <ms>` holds one down, `<button> xN` repeats a tap.
+A tap or hold is finished — key released — before the next event runs, so a
+`shot` after one shows the state *after* the press. To capture a frame with a
+button still down, use `keydown a, wait 200, shot, keyup a`.
 
 Input is injected with `xdotool` into the private display. ares reads the
 keyboard with `XQueryKeymap` on the root window rather than through X events,
@@ -78,13 +81,35 @@ sent as an instantaneous keypress.
 
 ## Notes on ares, learned the hard way
 
-- **Input bindings.** ares stores each mapped input as up to three `;`-separated
-  assignments of the form `0x{deviceID:x}/{groupID}/{inputID}`. Its X11 keyboard
-  driver never calls `setID()`/`setIdentifier()`, so the device id is `0`, and a
-  `HID::Keyboard` has one group (`0`). `inputID` is the key's index in the table
-  built by `InputKeyboardXlib::initialize()` — count `keys.push_back()` calls
-  from zero. Hence `0x0/0/89` for Return. The table in `n64emu.py` was derived
-  from ares v148 `ruby/input/keyboard/xlib.cpp`.
+- **Input bindings are the fiddly part, and every mistake looks identical** —
+  input simply does nothing, with no error anywhere. Three separate things have
+  to be right:
+  1. **They must be in the settings file before launch.** ares ignores
+     `--setting` for input bindings: the pad mappings are built from the file at
+     startup, the override never reaches them, and ares writes `;;` back out on
+     exit. `n64emu.py` therefore writes the whole settings tree as BML itself.
+  2. **The device id is 1, not 0.** Each mapped input is up to three
+     `;`-separated assignments of `0x{deviceID:x}/{groupID}/{inputID}`, where
+     deviceID is an `HID::Device` id packed as `pathID<<32 | vendorID<<16 |
+     productID` (`nall/hid.hpp`). The X11 keyboard driver sets pathID 0 and the
+     generic keyboard vendor/product `0x0000`/`0x0001`, so the id is `1`. A
+     binding written `0x0/...` parses, survives a round trip through the settings
+     file, and silently never matches a device.
+  3. **`inputID` is a table position.** It is the key's index in the table built
+     by `InputKeyboardXlib::initialize()` — count `keys.push_back()` calls from
+     zero. Hence `0x1/0/89` for Return. The table in `n64emu.py` was derived from
+     ares v148 `ruby/input/keyboard/xlib.cpp`.
+  A `HID::Keyboard` has one group, `0`.
+- **A key must be held by a single, still-running process.** The X server
+  releases keys injected with XTEST when the injecting client disconnects, so
+  `xdotool keydown k` in its own process presses and instantly releases the key
+  and the emulator never sees it — confirmed by reading `XQueryKeymap` (which is
+  how ares reads the keyboard) from a separate client. Presses are one
+  `keydown`/`sleep`/`keyup` invocation, run in the background so frames can be
+  captured mid-press.
+- **Name every setting you depend on.** ares fills a *missing* key with a
+  zero/empty default rather than its usual one, and an empty `Input/Driver`
+  means no input devices exist at all.
 - **Hotkeys do not fire** when the window has no focus, so ares' own
   `CaptureScreenshot` and `QuitEmulator` hotkeys are unusable headlessly even
   with bindings set. Frames are captured with `import` instead, and the emulator
