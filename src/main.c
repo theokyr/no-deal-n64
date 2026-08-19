@@ -22,8 +22,16 @@ static void report_frame_rate(void)
     if (lastTicks != 0)
     {
         uint32_t microseconds = TICKS_TO_US(now - lastTicks) / frames;
-        debugf("perf: %lu us/frame (%lu.%02lu fps)\n", microseconds,
-               1000000u / microseconds, (100000000u / microseconds) % 100);
+
+        // Which camera the number belongs to. Cameras differ by more than
+        // anything else in the game -- the banker cutaway draws three models
+        // and the wide shot draws the whole set -- so an unattributed frame
+        // time cannot answer the budget question in docs/v2-presentation.md
+        // section 3 even in principle.
+        const Studio *studio = game_studio();
+        debugf("perf: %lu us/frame (%lu.%02lu fps) camera %d\n", microseconds,
+               1000000u / microseconds, (100000000u / microseconds) % 100,
+               studio ? (int)studio->view : -1);
     }
     lastTicks = now;
     frames = 0;

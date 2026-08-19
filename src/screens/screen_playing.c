@@ -420,17 +420,17 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         {
             const NoDealBox *revealed = &game->boxes[pScreenState->revealedBoxIndex];
 
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00CASE %d", revealed->number);
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00CASE %d", revealed->number);
 
             char prize[32];
             if (revealed->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 56, "^00%s", revealed->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 70, "^00%s", revealed->trashName);
             }
             else
             {
                 money_format(prize, sizeof(prize), revealed->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 56, "^03%s", prize);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 70, "^03%s", prize);
             }
         }
         break;
@@ -439,30 +439,30 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         {
             char offer[24];
             money_format(offer, sizeof(offer), (int)game->bankerOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00THE OFFER");
-            rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 68, "^03%s", offer);
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00THE OFFER");
+            rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 84, "^03%s", offer);
         }
         else
         {
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00THE BANKER");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00THE BANKER");
         }
         break;
     case View_FinalBoxReveal:
     {
         const NoDealBox *playerBox = nodeal_player_box(game);
-        rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00YOUR CASE");
+        rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00YOUR CASE");
 
         if (playerBox)
         {
             if (playerBox->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 60, "^02%s", playerBox->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 74, "^02%s", playerBox->trashName);
             }
             else
             {
                 char prize[32];
                 money_format(prize, sizeof(prize), playerBox->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 60, "^03%s", prize);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 74, "^03%s", prize);
             }
         }
         break;
@@ -475,30 +475,31 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         // Anton is a 28px display face, so a heading and the line under it need
         // more than eighteen pixels between them -- at the first attempt the
         // caption and the figure sat on top of each other.
-        rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 40, "^00GAME OVER");
+        rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 52, "^00GAME OVER");
 
         if (game->outcome == NoDealOutcome_DealAccepted)
         {
             money_format(value, sizeof(value), (int)game->acceptedOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^00You took the deal");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 104, "^03%s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 84, "^00You took the deal");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 116, "^03%s", value);
         }
         else if (playerBox && playerBox->trashName)
         {
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^00Your case held");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 104, "^00%s", playerBox->trashName);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 84, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 116, "^00%s", playerBox->trashName);
         }
         else if (playerBox)
         {
             money_format(value, sizeof(value), playerBox->prizeValue);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^00Your case held");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 104, "^03%s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 84, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 116, "^03%s", value);
         }
         break;
     }
     }
 
     view_playing_draw_status(pScreenState);
+    view_playing_draw_caption(pScreenState);
 
     // Last, over everything, because it is what the player asked to see.
     if (pScreenState->boardVisible) view_playing_draw_board(pScreenState);

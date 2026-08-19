@@ -16,4 +16,8 @@ void view_playing_input(ScreenPlayingState *pScreenState, struct controller_data
 // rather than being repeated per beat.
 void view_playing_draw_status(ScreenPlayingState *pScreenState);
 
+// The lower third: what the host is saying, and what the buttons do. Drawn on
+// every view, so every prompt in the game is in one place and in one style.
+void view_playing_draw_caption(ScreenPlayingState *pScreenState);
+
 #endif

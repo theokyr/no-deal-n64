@@ -343,8 +343,13 @@ static void studio_place_everything(Studio *pStudio)
 // Twenty-six entries across the two boards, in the boards' own frame.
 static void studio_place_values(Studio *pStudio)
 {
+    // Not on the menu. There is no game in progress there, so every amount is
+    // live and the ladder says nothing -- and the menu is the one camera that
+    // draws the entire inventory at once, which made it the only one in the
+    // game that missed sixty frames a second. The panels stay; the ladder on
+    // them does not.
     const uint32_t viewBit = 1u << pStudio->view;
-    if (!(V_STUDIO_FLOOR & viewBit))
+    if (!(V_STUDIO_FLOOR & viewBit) || pStudio->view == StudioView_Menu)
     {
         scene_instances_set_visible(&pStudio->placements[StudioModel_ValueSlot], 0);
         return;

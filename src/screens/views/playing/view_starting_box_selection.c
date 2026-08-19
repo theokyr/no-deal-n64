@@ -57,11 +57,11 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
 
-    rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00PICK YOUR CASE");
+    rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00PICK YOUR CASE");
 
     if (pScreenState->pendingBoxIndex >= 0)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 58, "^01Keeping case %d",
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 74, "^01Keeping case %d",
                          pScreenState->game.boxes[pScreenState->pendingBoxIndex].number);
     }
 
