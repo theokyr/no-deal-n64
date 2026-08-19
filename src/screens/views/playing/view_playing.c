@@ -60,9 +60,6 @@ void view_playing_draw(ScreenPlayingState *pScreenState, sprite_t *box_unsealed,
         else
         {
             // Draw box number on closed box using RDPQ
-            char boxNumberString[3];
-            sprintf(boxNumberString, "%d", box->boxNumber);
-
             int textX = box->posX;
             int textY = box->posY + TEXT_BOX_OFFSET_Y;
 
@@ -76,7 +73,7 @@ void view_playing_draw(ScreenPlayingState *pScreenState, sprite_t *box_unsealed,
             }
 
             // Add explicit style selector
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%s", boxNumberString);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%d", box->boxNumber);
         }
     }
 
@@ -93,7 +90,6 @@ void view_playing_draw(ScreenPlayingState *pScreenState, sprite_t *box_unsealed,
 void view_playing_input(ScreenPlayingState *pScreenState, struct controller_data keys)
 {
     int cursorIndex = pScreenState->cursorIndex;
-    int prevCursorIndex = cursorIndex;
 
     // Use constants defined in screen_playing.h
     const int numRows = VIEW_PLAYING_NUM_ROWS;

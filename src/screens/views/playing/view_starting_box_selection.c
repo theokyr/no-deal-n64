@@ -30,13 +30,10 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState, sprite_t
         // Get the box number directly from the selected index, boxes array still has all boxes here
         Box *player_selection_box = &pScreenState->boxes[pScreenState->playerBoxIndex];
 
-        char boxNumberString[3];
-        sprintf(boxNumberString, "%d", player_selection_box->boxNumber);
-
         // Static string for label
         rdpq_text_printf(NULL, FONT_SIZE_BODY, 95, 170, "^00Selected Box: ");
         // Correct: Use "%s" for box number string
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 205, 170, "^00%s", boxNumberString);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 205, 170, "^00%d", player_selection_box->boxNumber);
         // Static string for prompt
         rdpq_text_printf(NULL, FONT_SIZE_BODY, 42, 190, "^00Press Start to begin the game!");
     }
@@ -61,9 +58,6 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState, sprite_t
         rdpq_sprite_blit(box_sprite, box->posX, box->posY, NULL);
 
         // Draw box number inside sealed box using RDPQ
-        char boxNumberString[3]; // Redeclare locally
-        sprintf(boxNumberString, "%d", box->boxNumber);
-
         int textX = box->posX;
         int textY = box->posY + TEXT_BOX_OFFSET_Y;
 
@@ -76,7 +70,7 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState, sprite_t
             textX = box->posX + TEXT_BOX_OFFSET_X_TWO_DIGITS;
         }
         // Correct: Use "%s" for box number string
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%s", boxNumberString);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%d", box->boxNumber);
 
     }
 
@@ -93,7 +87,6 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState, sprite_t
 void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct controller_data keys)
 {
     int cursorIndex = pScreenState->cursorIndex;
-    int prevCursorIndex = cursorIndex;
 
     // Use constants defined in screen_playing.h
     const int numRows = VIEW_SELECTION_NUM_ROWS;
@@ -170,18 +163,6 @@ void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct 
         }
     }
 
-    // Validate the new cursor index
-    // Call the validation function defined in screen_playing.c?
-    // No, views shouldn't know about screen internals ideally.
-    // The validation should happen *after* this function returns, in screen_playing_input.
-    // For now, remove the validation here.
-
-    /*
-    if (!is_starting_box_cursor_valid(cursorIndex))
-    {
-        cursorIndex = prevCursorIndex;
-    }
-    */
-
+    // The caller (screen_playing_input) validates the resulting index.
     pScreenState->cursorIndex = cursorIndex;
 }
