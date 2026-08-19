@@ -20,6 +20,14 @@ whatever the four instruments in them happen to weigh. Choose on sound.
 Percussion is where most of the saving is: a GM drum kit is fifty-odd samples
 across the keyboard and the menu theme hits five of them, so its instrument
 zones are filtered by key range as well.
+
+`--bank` may be given more than once, and then each instrument comes from the
+first bank that has it. That is how a drum-kit-only bank becomes useful: put it
+first and it supplies the kit, while a General MIDI bank behind it supplies the
+melodic parts. The result is one ordinary SoundFont assembled from several.
+
+Suffix a source with `:drums` when it holds a kit but files it as an ordinary
+melodic preset rather than in bank 128, which several standalone drum banks do.
 """
 
 import argparse
@@ -124,7 +132,7 @@ def chunk(cid, body):
     return out + b"\0" if len(body) & 1 else out
 
 
-def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True):
+def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False):
     chunks, info = read_riff(sf2_bytes)
     for required in (b"phdr", b"pbag", b"pgen", b"inst", b"ibag", b"igen", b"shdr", b"smpl"):
         if required not in chunks:
@@ -158,6 +166,8 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True):
                 index = min(drums) if drums else None
         if index is None:
             index = by_id.get((0, program))
+        if index is None and bank == PERCUSSION_BANK and lend_kit:
+            index = min(by_id.values()) if by_id else None
         if index is None:
             print(f"  warning: no preset for bank {bank} program {program}; skipped")
             continue
@@ -326,11 +336,116 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True):
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
+def presets_in(sf2_bytes):
+    """{(bank, program): index} for a SoundFont, without decoding anything else."""
+    chunks, _ = read_riff(sf2_bytes)
+    found = {}
+    for index, record in enumerate(records(chunks[b"phdr"], PHDR)[:-1]):
+        program, bank = struct.unpack("<HH", record[20:24])
+        found[(bank, program)] = index
+    return found
+
+
+def merge(parts):
+    """Concatenate several already-subsetted SoundFonts into one.
+
+    Every table in an .sf2 indexes the next one down, so joining two banks means
+    walking each table and adding the running count of everything that came
+    before it -- preset bags, instrument bags, generators, samples. Sample data
+    is measured in sample points rather than bytes, which is the easy thing to
+    get wrong here.
+    """
+    out = {name: bytearray() for name in
+           ("phdr", "pbag", "pmod", "pgen", "inst", "ibag", "imod", "igen", "shdr", "smpl")}
+    counts = dict.fromkeys(out, 0)
+    info = None
+
+    for blob in parts:
+        chunks, part_info = read_riff(blob)
+        if info is None:
+            info = part_info
+
+        phdr = records(chunks[b"phdr"], PHDR)[:-1]
+        pbag = records(chunks[b"pbag"], PBAG)[:-1]
+        pmod = records(chunks[b"pmod"], PMOD)[:-1]
+        pgen = gens(chunks[b"pgen"])[:-1]
+        inst = records(chunks[b"inst"], INST)[:-1]
+        ibag = records(chunks[b"ibag"], IBAG)[:-1]
+        imod = records(chunks[b"imod"], IMOD)[:-1]
+        igen = gens(chunks[b"igen"])[:-1]
+        shdr = records(chunks[b"shdr"], SHDR)[:-1]
+        smpl = chunks[b"smpl"]
+
+        for record in phdr:
+            bag = struct.unpack("<H", record[24:26])[0] + counts["pbag"]
+            out["phdr"] += record[:24] + struct.pack("<H", bag) + record[26:]
+        for record in pbag:
+            gen, mod = struct.unpack("<HH", record)
+            out["pbag"] += struct.pack("<HH", gen + counts["pgen"], mod + counts["pmod"])
+        for op, amount in pgen:
+            out["pgen"] += struct.pack("<HH", op,
+                                       amount + counts["inst"] if op == GEN_INSTRUMENT else amount)
+        for record in pmod:
+            out["pmod"] += record
+
+        for record in inst:
+            bag = struct.unpack("<H", record[20:22])[0] + counts["ibag"]
+            out["inst"] += record[:20] + struct.pack("<H", bag)
+        for record in ibag:
+            gen, mod = struct.unpack("<HH", record)
+            out["ibag"] += struct.pack("<HH", gen + counts["igen"], mod + counts["imod"])
+        for op, amount in igen:
+            out["igen"] += struct.pack("<HH", op,
+                                       amount + counts["shdr"] if op == GEN_SAMPLE_ID else amount)
+        for record in imod:
+            out["imod"] += record
+
+        offset = counts["smpl"]
+        for record in shdr:
+            start, end, loop_start, loop_end, rate = struct.unpack("<IIIII", record[20:40])
+            link, kind = struct.unpack("<HH", record[42:46])
+            if kind in (2, 4):
+                link += counts["shdr"]
+            out["shdr"] += (record[:20]
+                            + struct.pack("<IIIII", start + offset, end + offset,
+                                          loop_start + offset, loop_end + offset, rate)
+                            + record[40:42] + struct.pack("<HH", link, kind))
+        out["smpl"] += smpl
+
+        counts["pbag"] += len(pbag); counts["pgen"] += len(pgen); counts["pmod"] += len(pmod)
+        counts["ibag"] += len(ibag); counts["igen"] += len(igen); counts["imod"] += len(imod)
+        counts["inst"] += len(inst); counts["shdr"] += len(shdr)
+        counts["smpl"] += len(smpl) // 2
+
+    out["phdr"] += (b"EOP".ljust(20, b"\0") + struct.pack("<HH", 0, 0)
+                    + struct.pack("<H", counts["pbag"]) + b"\0" * 12)
+    out["pbag"] += struct.pack("<HH", counts["pgen"], counts["pmod"])
+    out["pgen"] += struct.pack("<HH", 0, 0)
+    out["pmod"] += b"\0" * PMOD
+    out["inst"] += b"EOI".ljust(20, b"\0") + struct.pack("<H", counts["ibag"])
+    out["ibag"] += struct.pack("<HH", counts["igen"], counts["imod"])
+    out["igen"] += struct.pack("<HH", 0, 0)
+    out["imod"] += b"\0" * IMOD
+    out["shdr"] += b"EOS".ljust(20, b"\0") + b"\0" * (SHDR - 20)
+
+    info_body = b"".join(chunk(cid, body) for cid, body in (info or []) if cid != b"irom")
+    pdta = b"".join(chunk(name.encode(), bytes(out[name])) for name in
+                    ("phdr", "pbag", "pmod", "pgen", "inst", "ibag", "imod", "igen", "shdr"))
+    body = (b"sfbk"
+            + chunk(b"LIST", b"INFO" + info_body)
+            + chunk(b"LIST", b"sdta" + chunk(b"smpl", bytes(out["smpl"])))
+            + chunk(b"LIST", b"pdta" + pdta))
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("songs", nargs="+", help="merged .mid files the bank must serve")
-    parser.add_argument("--bank", required=True, help="source .sf2")
+    parser.add_argument("--bank", required=True, action="append", metavar="SF2[:drums]",
+                        help="source .sf2; repeat it and the first bank holding "
+                             "an instrument supplies it. Add :drums if its kit is "
+                             "not in bank 128")
     parser.add_argument("--out", required=True, help="trimmed .sf2 to write")
     parser.add_argument("--all-keys", action="store_true",
                         help="keep every key of each instrument, not only those played")
@@ -340,18 +455,64 @@ def main():
     if not wanted:
         raise SystemExit("no notes in any of those files")
 
-    print(f"{os.path.basename(args.bank)}: music wants {len(wanted)} preset(s)")
-    for (bank, program), keys in sorted(wanted.items()):
-        label = " (percussion)" if bank == PERCUSSION_BANK else ""
-        print(f"    bank {bank:<3} program {program:<3}{label:<13} {len(keys)} key(s)")
+    sources = []
+    drum_sources = set()
+    for spec in args.bank:
+        path, _, role = spec.partition(":")
+        if role and role != "drums":
+            raise SystemExit(f"{spec}: only ':drums' is understood")
+        if role:
+            drum_sources.add(path)
+        sources.append((path, open(path, "rb").read()))
+    available = [(path, blob, presets_in(blob)) for path, blob in sources]
 
-    source = open(args.bank, "rb").read()
-    result = subset(source, wanted, keep_all_keys=args.all_keys)
+    # Assign each instrument to the first bank that actually has it, so a
+    # drum-only bank listed first supplies the kit and a General MIDI bank
+    # behind it supplies everything else.
+    assigned = {path: {} for path, _ in sources}
+    orphans = []
+    for key, keys in sorted(wanted.items()):
+        bank, program = key
+        for path, _, have in available:
+            drums_here = any(b == PERCUSSION_BANK for b, _ in have)
+            # A ':drums' source lends its first preset as the kit wherever it
+            # filed it, which is how a standalone drum bank in bank 0 is used.
+            lends_kit = bank == PERCUSSION_BANK and (drums_here or path in drum_sources)
+            if key in have or lends_kit:
+                assigned[path][key] = keys
+                break
+        else:
+            orphans.append(key)
+
+    print(f"music wants {len(wanted)} preset(s):")
+    for (bank, program), _ in sorted(wanted.items()):
+        label = " (percussion)" if bank == PERCUSSION_BANK else ""
+        owner = next((os.path.basename(p) for p in assigned
+                      if (bank, program) in assigned[p]), "NOTHING HAS IT")
+        print(f"    bank {bank:<3} program {program:<3}{label:<13} <- {owner}")
+    if orphans:
+        print(f"  warning: {len(orphans)} instrument(s) missing from every bank given; "
+              "they will be silent")
+
+    parts = []
+    for path, blob in sources:
+        if not assigned[path]:
+            print(f"  {os.path.basename(path)}: contributes nothing, skipped")
+            continue
+        print(f"  {os.path.basename(path)}:")
+        parts.append(subset(blob, assigned[path], keep_all_keys=args.all_keys,
+                            lend_kit=path in drum_sources))
+
+    if not parts:
+        raise SystemExit("no bank given holds any instrument this music plays")
+
+    result = parts[0] if len(parts) == 1 else merge(parts)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     with open(args.out, "wb") as handle:
         handle.write(result)
-    print(f"  {len(source):,} -> {len(result):,} bytes "
-          f"({len(result) / len(source) * 100:.1f}% of the original)")
+    total = sum(len(blob) for _, blob in sources)
+    print(f"  {total:,} -> {len(result):,} bytes "
+          f"({len(result) / total * 100:.1f}% of the source bank(s))")
 
 
 if __name__ == "__main__":

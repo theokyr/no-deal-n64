@@ -491,6 +491,55 @@ nothing but the N64 toolchain.
 make bank SOURCE_BANK=assets/music/banks/whichever.sf2
 ```
 
+### Mixing banks
+
+`--bank` may be given more than once, and each instrument then comes from the
+first bank that has it. This is what makes a partial bank worth keeping: a
+standalone drum kit supplies the percussion and a General MIDI bank behind it
+supplies everything else, and the output is one ordinary SoundFont.
+
+```bash
+tools/sf_subset.py --out assets/music/nodeal.sf2 \
+    --bank assets/music/banks/hs-tr808-drums.sf2 \
+    --bank assets/music/banks/rkhive-awe-rom-gm-synth.sf2 \
+    assets/music/*.mid
+# 1,501,096 -> 82,272 bytes, and 27,100 bytes of SF64
+```
+
+Suffix a source with `:drums` when it holds a kit but files it as an ordinary
+melodic preset instead of in bank 128, which several standalone drum banks do.
+
+**A kit only mixes cleanly if its key mapping is General MIDI.** Our drum part
+plays notes 36, 38, 42, 47 and 49 — kick, snare, closed hat, tom, crash. A bank
+that maps its samples elsewhere will either play the wrong drum or, if no zone
+covers those keys at all, none. `sf_subset.py` notices the second case and keeps
+that instrument whole rather than emitting silence, which shows up as a
+suspiciously large trimmed size — the 909 kit went from 2 presets to 1 and still
+kept all 42 of its samples, which is the tool saying "I could not tell what you
+wanted here."
+
+### The candidates
+
+Thirteen CC0/permissive banks were gathered into `assets/music/banks/`, each with
+a `.LICENCE.txt` recording the licence and the URL that states it. Seven play the
+whole song; five are partial and useful as ingredients. Trimmed ROM cost:
+
+| Bank | source | trimmed `.sf64` | covers |
+|---|---:|---:|:--:|
+| `rkhive-awe-rom-gm-synth` | 1,068 KiB | **34 KiB** | 4/4 |
+| `chaosbank-v1-9` | 11,757 KiB | 143 KiB | 4/4 |
+| `rkhive-heavy-drums-gm` | 549 KiB | 212 KiB | 4/4 |
+| `masterpiece-gm` | 28,524 KiB | 438 KiB | 4/4 |
+| `jns-gm-v2` | 32,410 KiB | 495 KiB | 4/4 |
+| `generaluser-gs` | 31,562 KiB | 858 KiB | 4/4 |
+| `unison-gm` | 28,572 KiB | 1,168 KiB | 4/4 |
+| `hs-tr808-drums` | 398 KiB | 15 KiB | percussion only |
+| `MIX-808-awe` (hybrid) | — | **27 KiB** | 4/4 |
+
+Note that the largest source bank and the smallest are two hundred kilobytes
+apart after trimming and thirty megabytes apart before it. The ordering above is
+not the ordering of the downloads.
+
 No SF2 editor is installed on this machine; Polyphone is the standard free one.
 It is no longer needed for size, only for hand-editing an instrument.
 
@@ -676,9 +725,10 @@ switched at a bar line, rather than one sequence with internal loop points.
    which is the busiest.
 4. **How much RDRAM?** `sys_get_heap_stats` around `mixer_init` and the SFX
    preload, as libdragon's own example does.
-5. **Which bank?** Open, and now purely an artistic question: trimming makes a
-   30 MB bank and a 3 MB bank cost about the same, so `make auditions` and taste
-   decide it. Ten or more CC0 candidates are being gathered.
+5. **Which bank?** Open, and now purely an artistic question — thirteen
+   candidates are in the tree and rendered, and the decision is a listening one.
+   The likely shape is a hybrid: a kit from one bank under melodics from
+   another.
 6. **Nobody has shipped MID64 on this hardware.** Section 1 argues why that is
    acceptable and what the fallback is, but the first bug found will be ours.
 7. **Headless verification.** The emulator harness deliberately opens no audio

@@ -14,7 +14,14 @@ So this renders each candidate bank three ways at once:
   * the size of the .sf64 it would become AFTER being trimmed to the instruments
     this music actually plays -- which is the only size that matters, and is
     often thirty times smaller than the bank you downloaded,
-  * how many instruments in it lean on features SF64 will discard.
+  * how many instruments in it lean on features SF64 will discard,
+  * and how many of the instruments the music needs it actually has -- because a
+    drum-only bank trims to fifteen kilobytes and would otherwise top the table
+    while being unable to play the song at all.
+
+A bank that covers only part of the music is not useless: `sf_subset.py --bank`
+takes several sources and gives each instrument to the first bank that has it,
+so a good drum kit and a good brass section can come from different places.
 
     tools/sf_audition.py --out /tmp/auditions \
         --song assets/music/menu_warmup.mid --song assets/music/menu_main.mid:2 \
@@ -36,7 +43,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mid_merge import read_smf, build_track, write_vlq        # noqa: E402
-from sf_subset import scan_music, subset                       # noqa: E402
+from sf_subset import scan_music, subset, presets_in, PERCUSSION_BANK   # noqa: E402
 
 END_OF_TRACK = 0x2F
 UNSUPPORTED = re.compile(r"SF2 ignoring unsupported ([^(]+)\((\d+) instruments?\)")
@@ -171,20 +178,49 @@ def main():
             if trimmed != bank and os.path.isfile(trimmed):
                 os.remove(trimmed)
 
-        rows.append((name, os.path.getsize(bank), sf64_size, dropped, mp3))
+        try:
+            have = presets_in(open(bank, "rb").read())
+        except SystemExit:
+            have = {}
+        covered = sum(1 for key in wanted
+                      if key in have or (key[0] == PERCUSSION_BANK
+                                         and any(b == PERCUSSION_BANK for b, _ in have)))
+        missing = sorted(k for k in wanted
+                         if k not in have and not (k[0] == PERCUSSION_BANK
+                                                   and any(b == PERCUSSION_BANK for b, _ in have)))
+        rows.append((name, os.path.getsize(bank), sf64_size, dropped, mp3, covered, missing))
 
     if not rows:
         return
 
-    print(f"{'bank':<34} {'sf2':>10} {'ROM, trimmed':>13}   dropped by SF64")
-    print("-" * 96)
-    for name, sf2_size, sf64_size, dropped, _ in sorted(rows, key=lambda r: r[2] or 0):
-        size = "-" if sf64_size is None else f"{sf64_size / 1024:,.0f} KiB"
-        summary = ", ".join(f"{feature} x{count}" for feature, count in dropped) or "nothing"
-        print(f"{name[:34]:<34} {sf2_size / 1024:>7,.0f} KiB {size:>12}   {summary[:44]}")
+    total = len(wanted)
+    complete = [r for r in rows if r[5] == total]
+    partial = [r for r in rows if r[5] < total]
+
+    def table(group, heading):
+        if not group:
+            return
+        print(f"\n{heading}")
+        print(f"{'bank':<32} {'sf2':>10} {'ROM, trimmed':>13}  {'has':>5}   dropped by SF64")
+        print("-" * 96)
+        for name, sf2_size, sf64_size, dropped, _, covered, _missing in \
+                sorted(group, key=lambda r: r[2] or 0):
+            size = "-" if sf64_size is None else f"{sf64_size / 1024:,.0f} KiB"
+            summary = ", ".join(f"{f} x{c}" for f, c in dropped) or "nothing"
+            print(f"{name[:32]:<32} {sf2_size / 1024:>7,.0f} KiB {size:>12}  "
+                  f"{covered}/{total:<3}   {summary[:38]}")
+
+    table(complete, "PLAYS THE WHOLE SONG -- pick one of these, on sound:")
+    table(partial, "PARTIAL -- usable as ingredients, listed with what they bring:")
+    for name, _, _, _, _, covered, missing in sorted(partial, key=lambda r: -r[5]):
+        if covered:
+            print(f"    {name}: supplies "
+                  + ", ".join("percussion" if b == PERCUSSION_BANK else f"program {p}"
+                              for (b, p) in sorted(set(wanted) - set(missing))))
     print(f"\n{len(rows)} MP3s in {args.out}/ -- listen to them.")
     print("Sizes are after trimming to the instruments this music plays, so a large\n"
-          "source bank is not a reason to reject one. Pick on sound.")
+          "source bank is not a reason to reject one. Pick on sound, then mix:\n"
+          "  tools/sf_subset.py --bank <kit>.sf2 --bank <melodic>.sf2 --out ... *.mid")
 
 
 if __name__ == "__main__":
