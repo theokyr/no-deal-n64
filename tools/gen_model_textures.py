@@ -184,6 +184,106 @@ def popburst():
     return image
 
 
+# The value board's atlas. Two columns of 31x5, twelve rows: twenty-three cells
+# used of twenty-four, and the spare one at the bottom right is where the quad's
+# UVs are authored. That is not an accident -- a tile window can only move
+# *backwards* through a texture, so the anchor has to be the cell with the
+# largest offsets in both axes, not the last one in reading order.
+#
+# `SCENE_VALUE_*` in src/scene/scene.h is the other half of this and has to
+# agree with all five numbers.
+VALUE_CELL_W, VALUE_CELL_H = 31, 5
+VALUE_COLUMNS = 2
+VALUE_ANCHOR_X, VALUE_ANCHOR_Y = 31, 55
+
+# 3x5 glyphs for the two letters seven segments cannot make. The board says
+# $750K, and a K drawn as a digit is worse than no board at all.
+_LETTERS = {
+    "K": ((1, 0, 1), (1, 1, 0), (1, 1, 0), (1, 0, 1), (1, 0, 1)),
+    "M": ((1, 1, 1), (1, 1, 1), (1, 0, 1), (1, 0, 1), (1, 0, 1)),
+    "-": ((0, 0, 0), (0, 0, 0), (1, 1, 1), (0, 0, 0), (0, 0, 0)),
+}
+
+# The dollar sign is drawn rather than segmented, because it is the one glyph
+# on the board a player has to recognise instantly and a seven-segment "S" with
+# a line through it does not read as money.
+_DOLLAR = ((0, 1, 0), (1, 1, 1), (0, 1, 0), (1, 1, 1), (0, 1, 0))
+
+
+def _draw_bitmap(draw, rows, x, y, colour):
+    for dy, row in enumerate(rows):
+        for dx, on in enumerate(row):
+            if on:
+                draw.point((x + dx, y + dy), fill=colour)
+
+
+# Seven-segment digits at 3x5, the size the value cells have room for. The case
+# numbers use a taller 5x9 version of the same idea.
+_SMALL_SEGMENTS = {
+    "0": ((1, 1, 1), (1, 0, 1), (1, 0, 1), (1, 0, 1), (1, 1, 1)),
+    "1": ((0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)),
+    "2": ((1, 1, 1), (0, 0, 1), (1, 1, 1), (1, 0, 0), (1, 1, 1)),
+    "3": ((1, 1, 1), (0, 0, 1), (1, 1, 1), (0, 0, 1), (1, 1, 1)),
+    "4": ((1, 0, 1), (1, 0, 1), (1, 1, 1), (0, 0, 1), (0, 0, 1)),
+    "5": ((1, 1, 1), (1, 0, 0), (1, 1, 1), (0, 0, 1), (1, 1, 1)),
+    "6": ((1, 1, 1), (1, 0, 0), (1, 1, 1), (1, 0, 1), (1, 1, 1)),
+    "7": ((1, 1, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)),
+    "8": ((1, 1, 1), (1, 0, 1), (1, 1, 1), (1, 0, 1), (1, 1, 1)),
+    "9": ((1, 1, 1), (1, 0, 1), (1, 1, 1), (0, 0, 1), (1, 1, 1)),
+}
+
+
+def _value_text(value):
+    """The same abbreviation money_format_short produces, without the $$."""
+    if value == 0:
+        return "---"
+    if value >= 1000000 and value % 1000000 == 0:
+        return f"${value // 1000000}M"
+    if value >= 1000 and value % 1000 == 0:
+        return f"${value // 1000}K"
+    return f"${value}"
+
+
+# The prize ladder, ascending, plus the junk entry. Must match `prizes` in
+# src/logic/nodeal.c; nodeal_prize_ladder sorts the same set at runtime.
+VALUE_LADDER = [0] + sorted([
+    1, 5, 10, 50, 100, 200, 500, 750, 1000, 5000, 10000,
+    25000, 50000, 75000, 100000, 200000, 300000, 400000,
+    500000, 750000, 1000000, 1337])
+
+
+def valuenums():
+    """Every amount on the board, pre-rendered one per cell.
+
+    Legibility is explicitly not the goal here -- these are four texels tall on
+    screen. What matters is that the board carries the real numbers rather than
+    a texture of fake ones, so that a player who leans in sees the amounts they
+    are actually playing for, and that the width of an entry tells them the
+    order of magnitude from across the room.
+    """
+    image = new_image(CLEAR)
+    draw = ImageDraw.Draw(image)
+
+    for index, value in enumerate(VALUE_LADDER):
+        cx = (index % VALUE_COLUMNS) * VALUE_CELL_W
+        cy = (index // VALUE_COLUMNS) * VALUE_CELL_H
+        text = _value_text(value)
+
+        # Right-aligned, the way a column of money is read.
+        width = len(text) * 4 - 1
+        x = cx + VALUE_CELL_W - 2 - width
+        for char in text:
+            if char == "$":
+                _draw_bitmap(draw, _DOLLAR, x, cy, WHITE)
+            elif char in _LETTERS:
+                _draw_bitmap(draw, _LETTERS[char], x, cy, WHITE)
+            else:
+                _draw_bitmap(draw, _SMALL_SEGMENTS[char], x, cy, WHITE)
+            x += 4
+
+    return image
+
+
 # --- Sets ------------------------------------------------------------------
 
 def studio_floor():
@@ -381,6 +481,7 @@ BUILDERS = {
     "bankeroffice": banker_office,
     "case": case,
     "casenums": case_numbers,
+    "valuenums": valuenums,
     "popburst": popburst,
     "table": table,
     "phone": phone,

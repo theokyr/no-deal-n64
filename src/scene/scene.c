@@ -347,6 +347,22 @@ void scene_atlas_window(int anchorX, int anchorY, int cellX, int cellY)
     rdpq_set_tile_size(TILE0, originX, originY, 64, 64);
 }
 
+void scene_value_window(int index)
+{
+    if (index < 0) index = 0;
+    scene_atlas_window(SCENE_VALUE_ANCHOR_X, SCENE_VALUE_ANCHOR_Y,
+                       (index % SCENE_VALUE_COLUMNS) * SCENE_VALUE_CELL_WIDTH,
+                       (index / SCENE_VALUE_COLUMNS) * SCENE_VALUE_CELL_HEIGHT);
+}
+
+void scene_prim_color(color_t color)
+{
+    // Same reasoning as the sync in scene_atlas_window: triangles from the
+    // previous copy may still be in flight and this changes what they read.
+    rdpq_sync_pipe();
+    rdpq_set_prim_color(color);
+}
+
 void scene_number_window(int number)
 {
     if (number < 1) number = 1;

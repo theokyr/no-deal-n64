@@ -34,6 +34,7 @@ typedef enum
 {
     StudioModel_Studio,
     StudioModel_ValueBoard,
+    StudioModel_ValueSlot,
     StudioModel_CaseClosed,
     StudioModel_CaseOpen,
     StudioModel_CaseReveal,
@@ -63,6 +64,12 @@ typedef enum
 // One more matrix than there are cases: the one the player keeps leaves the
 // grid for the offer table, and is drawn from the slot past the end.
 #define STUDIO_CASE_SLOTS (STUDIO_CASE_COUNT + 1)
+
+// The value ladder: one entry per box, split evenly between the two boards.
+// Entry 0 is the junk entry and the rest are money, ascending, which puts the
+// cheap half of the board on the left and the big money on the right.
+#define STUDIO_VALUE_SLOTS 26
+#define STUDIO_VALUE_PER_BOARD (STUDIO_VALUE_SLOTS / 2)
 #define STUDIO_PLAYER_CASE_SLOT STUDIO_CASE_COUNT
 
 // What comes out of a case. The rules deal money or a joke item; this is the
@@ -114,6 +121,13 @@ typedef struct
     // copies share one skeleton, so a bone animation cannot press one and
     // leave the other alone. 0 is DEAL, 1 is NO DEAL, -1 is neither.
     int pressedButton;
+
+    // The value ladder, in board order. `valueCell` is which amount an entry
+    // shows -- an index into the atlas, so several entries can show the junk
+    // cell -- and `valueTaken` is whether that amount has already come out of
+    // a case, which dims it.
+    unsigned char valueCell[STUDIO_VALUE_SLOTS];
+    bool valueTaken[STUDIO_VALUE_SLOTS];
 
     // The phone only rings when the banker is actually calling.
     bool phoneRinging;

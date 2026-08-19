@@ -424,6 +424,36 @@ def build_case_reveal(textures):
         ]}, 32)
 
 
+# The value board's atlas geometry, the other half of the agreement with
+# `SCENE_VALUE_*` in src/scene/scene.h and `valuenums` in
+# tools/gen_model_textures.py.
+#
+# The anchor is the *spare* twenty-fourth cell, at the largest offset in both
+# axes -- not the last one used. A tile window can only move backwards through
+# a texture, so an anchor that is merely last in reading order cannot reach the
+# cells in the column to its right.
+VALUE_ANCHOR_X, VALUE_ANCHOR_Y = 31, 55
+VALUE_CELL_W, VALUE_CELL_H = 31, 5
+
+
+def build_valueslot(textures):
+    """One entry on a value board: a quad, drawn twenty-six times.
+
+    Which amount it shows is a tile window; whether it is still in play is a
+    primitive colour set per copy. So the whole ladder is one mesh, one texture
+    and fifty-two triangles.
+    """
+    geometry = Geometry()
+    geometry.quad((-0.46, 0, -0.075), (0.46, 0, -0.075),
+                  (0.46, 0, 0.075), (-0.46, 0, 0.075),
+                  (VALUE_ANCHOR_X, VALUE_ANCHOR_Y, VALUE_CELL_W, VALUE_CELL_H))
+    make_object("valueslot", geometry,
+                make_material("valueslot", textures, texture="valuenums.png",
+                              combiner=f3d.COMBINER_TEX_PRIM,
+                              layer=f3d.LAYER_CUTOUT, cull_back=False,
+                              clamp=True, prim_color=(1.0, 1.0, 1.0, 1.0)))
+
+
 def build_popburst(textures):
     """The flash behind a revealed prize: one quad, spun and scaled from C.
 
@@ -647,6 +677,7 @@ BUILDERS = {
     "case_closed": build_case_closed,
     "case_open": build_case_open,
     "case_reveal": build_case_reveal,
+    "valueslot": build_valueslot,
     "popburst": build_popburst,
     "casenumber": build_casenumber,
     "table": build_table,

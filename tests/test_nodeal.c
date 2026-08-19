@@ -319,6 +319,49 @@ static void test_grid_layout_and_cursor(void)
     CHECK(grid_move_cursor(&playing, 24, 25, GridMove_Down) == 4);
 }
 
+static void test_money_short_and_ladder(void)
+{
+    char buffer[16];
+
+    money_format_short(buffer, sizeof(buffer), 1);
+    CHECK(strcmp(buffer, "$1") == 0);
+    money_format_short(buffer, sizeof(buffer), 750);
+    CHECK(strcmp(buffer, "$750") == 0);
+    money_format_short(buffer, sizeof(buffer), 25000);
+    CHECK(strcmp(buffer, "$25K") == 0);
+    money_format_short(buffer, sizeof(buffer), 1000000);
+    CHECK(strcmp(buffer, "$1M") == 0);
+
+    // Not a round number, so it is not abbreviated into a wrong one.
+    money_format_short(buffer, sizeof(buffer), 1337);
+    CHECK(strcmp(buffer, "$1337") == 0);
+
+    // Nothing this prints is wider than five characters, which is what the
+    // value board's texture cell holds.
+    int ladder[NUM_PRIZES];
+    nodeal_prize_ladder(ladder);
+    for (int i = 0; i < NUM_PRIZES; ++i)
+    {
+        money_format_short(buffer, sizeof(buffer), ladder[i]);
+        CHECK(strlen(buffer) <= 5);
+    }
+
+    // Ascending, and the same multiset the game deals from.
+    for (int i = 1; i < NUM_PRIZES; ++i) CHECK(ladder[i - 1] < ladder[i]);
+
+    NoDealGame game;
+    nodeal_init(&game, 99);
+    for (int i = 0; i < NUM_PRIZES; ++i)
+    {
+        bool found = false;
+        for (int box = 0; box < NUM_BOXES; ++box)
+        {
+            if (game.boxes[box].prizeValue == ladder[i]) found = true;
+        }
+        CHECK(found);
+    }
+}
+
 static void test_grid_cursor_skips_gaps(void)
 {
     // The 3D board keeps a case in the same slot for the whole game, so an
@@ -379,6 +422,7 @@ int main(void)
         {"money formatting", test_money_formatting},
         {"grid layout and cursor", test_grid_layout_and_cursor},
         {"grid cursor skips gaps", test_grid_cursor_skips_gaps},
+        {"short money and the ladder", test_money_short_and_ladder},
     };
 
     for (unsigned i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i)

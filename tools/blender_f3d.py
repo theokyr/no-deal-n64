@@ -83,6 +83,16 @@ COMBINER_SHADE = _combiner("ZERO", "ZERO", "ZERO", "SHADE",
 # Unlit texture, for self-illuminated things like a backdrop.
 COMBINER_TEX = _combiner("ZERO", "ZERO", "ZERO", "TEX0",
                          "ZERO", "ZERO", "ZERO", "TEX0")
+# (TEX0 - 0) * PRIM + 0, unlit, alpha from the texture: a white-on-transparent
+# glyph tinted at draw time by rdpq_set_prim_color.
+#
+# This is what lets twenty-six value-board entries be one mesh and one texture:
+# which amount an entry shows is a tile window, and whether it is live or struck
+# off is a primitive colour, so a whole board costs two RDP commands per entry
+# and no extra geometry. Unlit on purpose -- a board that dims because it is
+# facing away from the key light reads as broken, not as lit.
+COMBINER_TEX_PRIM = _combiner("TEX0", "ZERO", "PRIM", "ZERO",
+                              "ZERO", "ZERO", "ZERO", "TEX0")
 
 
 def _tile_axis(size, clamp, mirror=False):

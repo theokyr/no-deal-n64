@@ -56,6 +56,16 @@ struct ScreenPlayingState
     // drawing and the screen changes on the same frame.
     int pressedButton;
     int pressedButtonFrames;
+
+    // The money values on the board, ascending. Fetched once when the screen
+    // is created, because it is the same twenty-two numbers every game.
+    int ladder[NUM_PRIZES];
+
+    // The full 2D prize board: R sticks it on screen, Z shows it while held.
+    // Both, because the two are different jobs -- a glance mid-decision, and a
+    // long look before committing to one.
+    bool boardPinned;
+    bool boardVisible;
 };
 
 ScreenPlayingState *screen_playing_create();
@@ -74,5 +84,10 @@ GridLayout screen_playing_grid(void);
 // Whether the cursor may land on a slot: a box that is still in play and is not
 // the player's own. Indexed by slot, which is also the box index.
 void screen_playing_selectable(const ScreenPlayingState *pScreenState, bool *out);
+
+// Draws the full prize board over everything else. Nothing else on screen has
+// room to list twenty-six amounts legibly, and the value boards on the set are
+// four texels tall.
+void view_playing_draw_board(ScreenPlayingState *pScreenState);
 
 #endif

@@ -114,6 +114,26 @@ void nodeal_init(NoDealGame *g, unsigned seed)
     g->outcome = NoDealOutcome_Pending;
 }
 
+void nodeal_prize_ladder(int *out)
+{
+    if (!out) return;
+
+    for (int i = 0; i < NUM_PRIZES; ++i) out[i] = prizes[i];
+
+    // Insertion sort: twenty-two values, called once when a screen is created.
+    for (int i = 1; i < NUM_PRIZES; ++i)
+    {
+        int value = out[i];
+        int j = i - 1;
+        while (j >= 0 && out[j] > value)
+        {
+            out[j + 1] = out[j];
+            --j;
+        }
+        out[j + 1] = value;
+    }
+}
+
 // --- Queries ---------------------------------------------------------------
 
 int nodeal_boxes_for_round(int round)

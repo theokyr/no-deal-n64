@@ -100,6 +100,14 @@ bool nodeal_open_box(NoDealGame *g, int index);
 bool nodeal_accept_deal(NoDealGame *g);
 bool nodeal_reject_deal(NoDealGame *g);
 
+// The money values on the board, ascending. `out` must hold NUM_PRIZES ints.
+//
+// A board that lists what is left has to list it in order, and the table the
+// game deals from is not in order -- the joke prize sits at the end of it. This
+// is a query about the rules rather than a display decision, so it lives here;
+// how the values are then abbreviated or coloured does not.
+void nodeal_prize_ladder(int *out);
+
 // The banker's valuation of what is still in play. Exposed for tests and for
 // showing a projected offer; nodeal_* calls it automatically when an offer is
 // due.

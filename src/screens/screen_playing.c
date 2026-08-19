@@ -112,6 +112,9 @@ ScreenPlayingState *screen_playing_create()
     screen->boxRevealDelay = 0;
     screen->bankerOfferDelay = 0;
     screen->finalRevealDelay = 0;
+    screen->boardPinned = false;
+    screen->boardVisible = false;
+    nodeal_prize_ladder(screen->ladder);
     screen->pressedButton = -1;
     screen->pressedButtonFrames = 0;
 
@@ -242,6 +245,53 @@ static void screen_playing_dress(ScreenPlayingState *pScreenState, Studio *studi
         dressing.revealCase = STUDIO_PLAYER_CASE_SLOT;
         dressing.revealPrize = screen_playing_prize_prop(box, game->playerBoxIndex);
         dressing.revealProgress = 1.0f;
+    }
+
+    // The ladder. Entry 0 of each board's half is the junk entry; the rest are
+    // the money values ascending, so the two boards split low and high the way
+    // the show's do. An amount is struck off when the case holding it has been
+    // opened -- the player's own case is still in play, which is the whole
+    // tension of the board.
+    int junkLeft = 0;
+    for (int box = 0; box < NUM_BOXES; ++box)
+    {
+        if (game->boxes[box].trashName && !game->boxes[box].isOpen) ++junkLeft;
+    }
+
+    for (int slot = 0; slot < STUDIO_VALUE_SLOTS; ++slot)
+    {
+        const int board = slot / STUDIO_VALUE_PER_BOARD;
+        const int row = slot % STUDIO_VALUE_PER_BOARD;
+
+        // Two junk entries at the foot of each board, four in total, which is
+        // how many trash boxes the rules deal.
+        if (row < NUM_TRASH_BOXES / 2)
+        {
+            dressing.valueCell[slot] = 0;
+            dressing.valueTaken[slot] = (board * (NUM_TRASH_BOXES / 2) + row) >= junkLeft;
+            continue;
+        }
+
+        const int ladderIndex = board * (STUDIO_VALUE_PER_BOARD - NUM_TRASH_BOXES / 2) +
+                                (row - NUM_TRASH_BOXES / 2);
+        if (ladderIndex >= NUM_PRIZES)
+        {
+            dressing.valueCell[slot] = 0;
+            dressing.valueTaken[slot] = true;
+            continue;
+        }
+
+        // Cell 0 is the junk entry, so the ladder starts at cell 1.
+        dressing.valueCell[slot] = (unsigned char)(ladderIndex + 1);
+        dressing.valueTaken[slot] = true;
+        for (int box = 0; box < NUM_BOXES; ++box)
+        {
+            if (game->boxes[box].prizeValue == pScreenState->ladder[ladderIndex])
+            {
+                dressing.valueTaken[slot] = game->boxes[box].isOpen;
+                break;
+            }
+        }
     }
 
     // The host presents an offer and applauds a result. He is not in shot for
@@ -449,6 +499,9 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
     }
 
     view_playing_draw_status(pScreenState);
+
+    // Last, over everything, because it is what the player asked to see.
+    if (pScreenState->boardVisible) view_playing_draw_board(pScreenState);
 }
 
 // --- Input -----------------------------------------------------------------
@@ -459,9 +512,23 @@ static void screen_playing_press_button(ScreenPlayingState *pScreenState, int bu
     pScreenState->pressedButtonFrames = BUTTON_PRESS_FRAMES;
 }
 
+// R pins the board and unpins it; Z shows it for as long as it is held. Held
+// state has to be read from get_keys_pressed rather than the screen's own
+// keys-down, which only reports the frame a button went down.
+static void screen_playing_board_input(ScreenPlayingState *pScreenState,
+                                       struct controller_data keys)
+{
+    if (keys.c[0].R) pScreenState->boardPinned = !pScreenState->boardPinned;
+
+    struct controller_data held = get_keys_pressed();
+    pScreenState->boardVisible = pScreenState->boardPinned || held.c[0].Z;
+}
+
 void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_data keys)
 {
     if (pScreenState == NULL) return;
+
+    screen_playing_board_input(pScreenState, keys);
 
     switch (pScreenState->view)
     {

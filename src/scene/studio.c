@@ -100,6 +100,28 @@ static const StudioPlacement placements[] = {
 
 #define PLACEMENT_COUNT ((int)(sizeof(placements) / sizeof(placements[0])))
 
+// Where the two value boards stand, and how the ladder is laid out on them.
+// These have to follow the two StudioModel_ValueBoard rows above: the entries
+// are placed in the boards' own frame and rotated with them.
+#define VALUE_BOARD_X 3.7f
+#define VALUE_BOARD_Y 0.4f
+#define VALUE_BOARD_Z (-3.1f)
+#define VALUE_BOARD_YAW 22.0f
+
+// The panel is 3.2 tall; thirteen entries share it with a margin top and
+// bottom. The small offset towards the camera is what keeps an entry from
+// z-fighting with the panel it is printed on.
+#define VALUE_SLOT_FIRST 0.24f
+#define VALUE_SLOT_PITCH 0.235f
+#define VALUE_SLOT_LIFT 0.02f
+
+// Live entries are lit, spent ones are nearly out. The two halves of the
+// ladder are different colours for the same reason the show does it: the shape
+// of what is left is readable from across a room even when the digits are not.
+static const color_t valueColorLow = {0x5C, 0xC8, 0xF0, 0xFF};
+static const color_t valueColorHigh = {0xFF, 0x6A, 0x4A, 0xFF};
+static const color_t valueColorTaken = {0x2A, 0x2E, 0x40, 0xFF};
+
 // The cases are in shot from every camera that looks at the studio floor: even
 // the reveal and the offer have the grid somewhere behind them.
 #define V_CASES V_STUDIO_FLOOR
@@ -165,6 +187,7 @@ static const float playerCasePosition[3] = {2.34f, TABLE_TOP_Y, -1.04f};
 static const char *const modelPaths[StudioModel_Count] = {
     [StudioModel_Studio] = "rom:/studio.t3dm",
     [StudioModel_ValueBoard] = "rom:/valueboard.t3dm",
+    [StudioModel_ValueSlot] = "rom:/valueslot.t3dm",
     [StudioModel_CaseClosed] = "rom:/case_closed.t3dm",
     [StudioModel_CaseOpen] = "rom:/case_open.t3dm",
     [StudioModel_CaseReveal] = "rom:/case_reveal.t3dm",
@@ -260,6 +283,7 @@ static float ramp(float value, float from, float to)
 // --- Placement ------------------------------------------------------------
 
 static void studio_place_cases(Studio *pStudio);
+static void studio_place_values(Studio *pStudio);
 static void studio_place_reveal(Studio *pStudio);
 
 static void set_instance(Studio *pStudio, StudioModelId model, int index,
@@ -312,7 +336,41 @@ static void studio_place_everything(Studio *pStudio)
     }
 
     studio_place_cases(pStudio);
+    studio_place_values(pStudio);
     studio_place_reveal(pStudio);
+}
+
+// Twenty-six entries across the two boards, in the boards' own frame.
+static void studio_place_values(Studio *pStudio)
+{
+    const uint32_t viewBit = 1u << pStudio->view;
+    if (!(V_STUDIO_FLOOR & viewBit))
+    {
+        scene_instances_set_visible(&pStudio->placements[StudioModel_ValueSlot], 0);
+        return;
+    }
+
+    for (int slot = 0; slot < STUDIO_VALUE_SLOTS; ++slot)
+    {
+        const int board = slot / STUDIO_VALUE_PER_BOARD;
+        const int row = slot % STUDIO_VALUE_PER_BOARD;
+        const float side = (board == 0) ? -1.0f : 1.0f;
+        const float yaw = DEGREES(-side * VALUE_BOARD_YAW);
+
+        // The entry sits on the panel's face, so it is offset along the
+        // panel's own normal and then turned with it.
+        const float position[3] = {
+            side * VALUE_BOARD_X + VALUE_SLOT_LIFT * sinf(yaw),
+            VALUE_BOARD_Y + VALUE_SLOT_FIRST + row * VALUE_SLOT_PITCH,
+            VALUE_BOARD_Z + VALUE_SLOT_LIFT * cosf(yaw),
+        };
+        const float rotation[3] = {0.0f, -side * VALUE_BOARD_YAW, 0.0f};
+
+        set_instance(pStudio, StudioModel_ValueSlot, slot, position, rotation, 1.0f);
+    }
+
+    scene_instances_set_visible(&pStudio->placements[StudioModel_ValueSlot],
+                                STUDIO_VALUE_SLOTS);
 }
 
 // The case being opened, the prize coming out of it, the flash behind that,
@@ -499,6 +557,10 @@ static int placement_count_for(StudioModelId model)
     if (model == StudioModel_CaseReveal || model == StudioModel_PopBurst)
     {
         return 1;
+    }
+    if (model == StudioModel_ValueSlot)
+    {
+        return STUDIO_VALUE_SLOTS;
     }
 
     int count = 0;
@@ -937,6 +999,21 @@ static void select_button_label(void *userData, int index)
                        index * SCENE_BUTTON_LABEL_WIDTH, 0);
 }
 
+// Called between copies of the value-board entry. Two RDP commands each: which
+// amount this entry shows, and whether it is still in play.
+static void select_value_slot(void *userData, int index)
+{
+    const Studio *pStudio = (const Studio *)userData;
+    const StudioDressing *dressing = &pStudio->dressing;
+
+    scene_value_window(dressing->valueCell[index]);
+
+    color_t color = dressing->valueTaken[index]
+                        ? valueColorTaken
+                        : ((index < STUDIO_VALUE_PER_BOARD) ? valueColorLow : valueColorHigh);
+    scene_prim_color(color);
+}
+
 static void draw_model(Studio *pStudio, StudioModelId model)
 {
     scene_model_draw_all(&pStudio->models[model], &pStudio->placements[model]);
@@ -954,6 +1031,9 @@ void studio_draw(Studio *pStudio)
     // view costs one early return inside scene_model_draw_all.
     draw_model(pStudio, StudioModel_Studio);
     draw_model(pStudio, StudioModel_ValueBoard);
+    scene_model_draw_all_custom(&pStudio->models[StudioModel_ValueSlot],
+                                &pStudio->placements[StudioModel_ValueSlot],
+                                select_value_slot, pStudio);
     draw_model(pStudio, StudioModel_BankerOffice);
 
     draw_model(pStudio, StudioModel_CaseClosed);

@@ -225,6 +225,16 @@ void scene_model_pose_update(SceneModel *model);
 #define SCENE_BUTTON_LABEL_WIDTH 32
 #define SCENE_BUTTON_ANCHOR_X 32
 
+// The value board's ladder: twenty-three amounts in a two-column grid, with
+// the anchor on the spare twenty-fourth cell. It is the cell at the largest
+// offset in both axes rather than the last one used, because a window that can
+// only move backwards cannot reach the column to the right of its anchor.
+#define SCENE_VALUE_CELL_WIDTH 31
+#define SCENE_VALUE_CELL_HEIGHT 5
+#define SCENE_VALUE_COLUMNS 2
+#define SCENE_VALUE_ANCHOR_X 31
+#define SCENE_VALUE_ANCHOR_Y 55
+
 // Selects the atlas cell at (cellX, cellY) for a model whose UVs are authored
 // at (anchorX, anchorY). Only valid after the model's material has been
 // applied, i.e. from inside a scene_model_draw_all_custom callback.
@@ -232,5 +242,14 @@ void scene_atlas_window(int anchorX, int anchorY, int cellX, int cellY);
 
 // Selects a case number, 1..26.
 void scene_number_window(int number);
+
+// Selects a value-board entry, by its index in the ladder (0 is the junk
+// entry, then the money values ascending).
+void scene_value_window(int index);
+
+// Tints whatever is drawn next, for materials whose combiner multiplies the
+// texture by the primitive colour. Like scene_atlas_window, this is only valid
+// between copies inside a scene_model_draw_all_custom callback.
+void scene_prim_color(color_t color);
 
 #endif // SCENE_H
