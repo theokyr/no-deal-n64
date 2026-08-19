@@ -26,8 +26,17 @@ first bank that has it. That is how a drum-kit-only bank becomes useful: put it
 first and it supplies the kit, while a General MIDI bank behind it supplies the
 melodic parts. The result is one ordinary SoundFont assembled from several.
 
-Suffix a source with `:drums` when it holds a kit but files it as an ordinary
-melodic preset rather than in bank 128, which several standalone drum banks do.
+A source may also be restricted to particular instruments by suffixing it with a
+comma-separated list of `drums` or GM program numbers, which is how a bank gets
+used for one thing and one thing only:
+
+    tools/sf_subset.py --out nodeal.sf2 \
+        --bank chaos.sf2:drums --bank awe.sf2:56 --bank jns.sf2 assets/music/*.mid
+
+reads as "drums from chaos, trumpet from awe, everything else from jns".
+Restricting a source to `drums` also lets it lend its kit from wherever it filed
+it, which several standalone drum banks need because they use an ordinary
+melodic preset rather than bank 128.
 """
 
 import argparse
@@ -438,42 +447,53 @@ def merge(parts):
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("songs", nargs="+", help="merged .mid files the bank must serve")
-    parser.add_argument("--bank", required=True, action="append", metavar="SF2[:drums]",
-                        help="source .sf2; repeat it and the first bank holding "
-                             "an instrument supplies it. Add :drums if its kit is "
-                             "not in bank 128")
-    parser.add_argument("--out", required=True, help="trimmed .sf2 to write")
-    parser.add_argument("--all-keys", action="store_true",
-                        help="keep every key of each instrument, not only those played")
-    args = parser.parse_args()
+def parse_sources(specs):
+    """[(path, bytes, presets)], {path: allowed or None}, {paths lending a kit}.
 
-    wanted = scan_music(args.songs)
-    if not wanted:
-        raise SystemExit("no notes in any of those files")
-
-    sources = []
-    drum_sources = set()
-    for spec in args.bank:
-        path, _, role = spec.partition(":")
-        if role and role != "drums":
-            raise SystemExit(f"{spec}: only ':drums' is understood")
-        if role:
-            drum_sources.add(path)
+    A spec is `PATH` or `PATH:SEL[,SEL...]`, where SEL is `drums` or a General
+    MIDI program number. A restricted source serves only what it was named for;
+    an unrestricted one picks up whatever is left.
+    """
+    sources, restriction, drum_sources = [], {}, set()
+    for spec in specs:
+        path, _, roles = spec.partition(":")
+        allowed = None
+        if roles:
+            allowed = set()
+            for role in (r.strip() for r in roles.split(",")):
+                if role in ("drums", "percussion"):
+                    drum_sources.add(path)
+                    allowed.add((PERCUSSION_BANK, None))
+                elif role.isdigit() and 0 <= int(role) <= 127:
+                    allowed.add((0, int(role)))
+                else:
+                    raise SystemExit(
+                        f"{spec}: '{role}' is not 'drums' or a GM program number 0-127")
+        restriction[path] = allowed
         sources.append((path, open(path, "rb").read()))
     available = [(path, blob, presets_in(blob)) for path, blob in sources]
+    return sources, available, restriction, drum_sources
 
-    # Assign each instrument to the first bank that actually has it, so a
-    # drum-only bank listed first supplies the kit and a General MIDI bank
-    # behind it supplies everything else.
-    assigned = {path: {} for path, _ in sources}
+
+def serves(allowed, key):
+    """Whether a source restricted to `allowed` may supply `key`."""
+    if allowed is None:
+        return True
+    bank, program = key
+    return ((bank, program) in allowed
+            or (bank == PERCUSSION_BANK and (PERCUSSION_BANK, None) in allowed))
+
+
+def assign(available, restriction, drum_sources, wanted):
+    """Give each instrument to the first source allowed to serve it that has it."""
+    assigned = {path: {} for path, _, _ in available}
     orphans = []
     for key, keys in sorted(wanted.items()):
-        bank, program = key
-        for path, _, have in available:
+        bank, _program = key
+        named = [row for row in available
+                 if restriction[row[0]] is not None and serves(restriction[row[0]], key)]
+        general = [row for row in available if restriction[row[0]] is None]
+        for path, _, have in named + general:
             drums_here = any(b == PERCUSSION_BANK for b, _ in have)
             # A ':drums' source lends its first preset as the kit wherever it
             # filed it, which is how a standalone drum bank in bank 0 is used.
@@ -483,9 +503,32 @@ def main():
                 break
         else:
             orphans.append(key)
+    return assigned, orphans
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("songs", nargs="+", help="merged .mid files the bank must serve")
+    parser.add_argument("--bank", required=True, action="append", metavar="SF2[:SEL,...]",
+                        help="source .sf2, repeatable. Restrict one to particular "
+                             "instruments with a suffix: 'drums' or GM program numbers, "
+                             "e.g. kit.sf2:drums or brass.sf2:56,57. An unrestricted "
+                             "source supplies whatever is left, in the order given")
+    parser.add_argument("--out", required=True, help="trimmed .sf2 to write")
+    parser.add_argument("--all-keys", action="store_true",
+                        help="keep every key of each instrument, not only those played")
+    args = parser.parse_args()
+
+    wanted = scan_music(args.songs)
+    if not wanted:
+        raise SystemExit("no notes in any of those files")
+
+    sources, available, restriction, drum_sources = parse_sources(args.bank)
+    assigned, orphans = assign(available, restriction, drum_sources, wanted)
 
     print(f"music wants {len(wanted)} preset(s):")
-    for (bank, program), _ in sorted(wanted.items()):
+    for (bank, program) in sorted(wanted):
         label = " (percussion)" if bank == PERCUSSION_BANK else ""
         owner = next((os.path.basename(p) for p in assigned
                       if (bank, program) in assigned[p]), "NOTHING HAS IT")

@@ -506,8 +506,24 @@ tools/sf_subset.py --out assets/music/nodeal.sf2 \
 # 1,501,096 -> 82,272 bytes, and 27,100 bytes of SF64
 ```
 
-Suffix a source with `:drums` when it holds a kit but files it as an ordinary
-melodic preset instead of in bank 128, which several standalone drum banks do.
+A source can also be restricted to particular instruments, by suffixing it with
+`drums` or a comma-separated list of GM program numbers. That is what lets one
+bank be used for one thing only:
+
+```bash
+tools/sf_subset.py --out assets/music/nodeal.sf2 \
+    --bank assets/music/banks/chaosbank-v1-9.sf2:drums \
+    --bank assets/music/banks/rkhive-awe-rom-gm-synth.sf2:56 \
+    --bank assets/music/banks/jns-gm-v2.sf2 \
+    assets/music/*.mid
+```
+
+reads as "drums from Chaos Bank, trumpet from AWE, everything else from JNS", and
+the tool prints the routing it settled on so a typo shows up as an instrument
+coming from the wrong place rather than as a mystery in the mix. Restricting a
+source to `drums` also lets it lend its kit from wherever it filed it, which
+several standalone drum banks need because they use an ordinary melodic preset
+rather than bank 128.
 
 **A kit only mixes cleanly if its key mapping is General MIDI.** Our drum part
 plays notes 36, 38, 42, 47 and 49 — kick, snare, closed hat, tom, crash. A bank
