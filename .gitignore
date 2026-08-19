@@ -10,6 +10,7 @@ filesystem
 *.sym
 *.lst
 *.stripped
-*.pak*.blend1
+*.pak
+*.blend1
 tools/emu/runs
 __pycache__
