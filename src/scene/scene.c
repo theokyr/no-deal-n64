@@ -13,6 +13,11 @@ static bool initialised = false;
 static fm_vec3_t cameraEye = {{0, 0, 0}};
 static fm_vec3_t cameraForward = {{0, 0, -1}};
 
+// 4:3 until something says otherwise, and deliberately not derived from the
+// viewport's size. See scene_set_projection_aspect.
+static float projectionAspect = 4.0f / 3.0f;
+static bool antialias = false;
+
 // Lighting is fixed for now: one warm key light from the front-left plus
 // enough ambient that the unlit side of a character does not go black on a CRT.
 static const uint8_t colorAmbient[4] = {118, 116, 132, 0xFF};
@@ -50,12 +55,28 @@ void scene_set_viewport_size(int width, int height)
 {
     if (width <= 0 || height <= 0) return;
     t3d_viewport_set_area(&viewport, 0, 0, width, height);
+}
 
-    // The projection is rebuilt every frame by scene_camera_look_at, which
-    // reads the size set here -- but a screen that never places a camera would
-    // otherwise keep the aspect ratio it booted with.
-    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(60.0f),
-                                SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
+void scene_set_projection_aspect(float aspect)
+{
+    if (aspect <= 0.0f) return;
+    projectionAspect = aspect;
+
+    // The projection is rebuilt every frame by scene_camera_look_at, but a
+    // screen that never places a camera would otherwise keep whatever shape it
+    // booted with.
+    t3d_viewport_set_perspective(&viewport, T3D_DEG_TO_RAD(60.0f), projectionAspect,
+                                 SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
+}
+
+void scene_set_antialias(bool on)
+{
+    antialias = on;
+}
+
+bool scene_antialias(void)
+{
+    return antialias;
 }
 
 int scene_frame_index(void)
@@ -70,14 +91,10 @@ void scene_frame_begin(color_t clearColor)
 
     t3d_frame_start();
 
-    // t3d_frame_start asks the RDP for coverage antialiasing (AA_STANDARD).
-    // Half of what that buys is thrown away here: antialiasing on *external*
-    // edges is only prepared by the RDP and has to be finished by the VI, and
-    // display_init asks for FILTERS_RESAMPLE, which does not do it. So the
-    // silhouettes are paid for and not delivered; only internal edges show a
-    // difference. Whether that is worth its fill rate is a measurement, and
-    // this is the switch the profiler measures it with.
-    if (!perf_part_enabled(PerfPart_Aa)) rdpq_mode_antialias(AA_NONE);
+    // t3d_frame_start asks the RDP for coverage antialiasing (AA_STANDARD),
+    // and this is where that is undone. See scene_set_antialias for why it is
+    // off by default; the profiler can force it either way.
+    if (!antialias || !perf_part_enabled(PerfPart_Aa)) rdpq_mode_antialias(AA_NONE);
 
     t3d_viewport_attach(&viewport);
 
@@ -94,8 +111,10 @@ void scene_frame_begin(color_t clearColor)
 
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees)
 {
-    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(fovDegrees),
-                               SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
+    // The aspect ratio is the one the display will present, not the one the
+    // framebuffer happens to be -- see scene_set_projection_aspect.
+    t3d_viewport_set_perspective(&viewport, T3D_DEG_TO_RAD(fovDegrees), projectionAspect,
+                                 SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
     t3d_viewport_look_at(&viewport, eye, target, &(fm_vec3_t){{0, 1, 0}});
 
     cameraEye = *eye;

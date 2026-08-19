@@ -3,6 +3,7 @@
 #include <rdpq.h>
 #include "game.h"
 #include "perf.h"
+#include "video.h"
 #include "scene/scene.h"
 #include "audio/sound.h"
 
@@ -36,12 +37,13 @@ static void report_frame_rate(void)
     uint32_t cpu = 0;
     for (int seg = 0; seg < PerfSeg_Count; ++seg) cpu += r->segUs[seg];
 
-    debugf("perf: %lu us/frame (%lu.%02lu fps) work %lu camera %d "
+    debugf("perf: %lu us/frame (%lu.%02lu fps) work %lu camera %d %s "
            "rdp busy %lu pipe %lu tmem %lu cpu %lu (wait %lu upd %lu 3d %lu 2d %lu snd %lu)\n",
            (unsigned long)r->frameUs,
            1000000u / r->frameUs, (100000000u / r->frameUs) % 100,
            (unsigned long)r->workUs,
            studio ? (int)studio->view : -1,
+           video_aspect_name(video_aspect()),
            (unsigned long)r->rdpBusyUs, (unsigned long)r->rdpPipeUs,
            (unsigned long)r->rdpTmemUs, (unsigned long)cpu,
            (unsigned long)r->segUs[PerfSeg_Wait],

@@ -3,43 +3,36 @@
 
 #include <stdbool.h>
 
-// The video mode, and the one thing in this game that changes the size of a
-// frame.
+// The video mode: what shape the picture is, and how many lines it is drawn in.
 //
-// A console session with the profiler settled what the frame is spent on: the
-// RDP is busy for four fifths of it, `tmem` is a flat quarter of a millisecond,
-// and every part of the set costs almost exactly what it covers. The studio
-// shell is eight triangles and the most expensive thing in the game. That is a
-// fill-rate frame, and the only lever on a fill-rate frame that does not cost
-// something on screen is drawing fewer pixels.
+// ## Widescreen on a machine with a 4:3 signal
 //
-// Widescreen draws a quarter fewer of them, and it is a feature rather than a
-// compromise -- which is the rare case where the cheap thing and the wanted
-// thing are the same thing.
+// The VI always scales the framebuffer into a 4:3 picture, so the framebuffer's
+// own width over height says nothing about the shape the viewer sees. A
+// television set to stretch pulls that 4:3 picture out to 16:9, which makes a
+// pixel non-square -- and the way to be *correct* under that stretch is to
+// render a 16:9 frustum squeezed into the same raster, so the television's
+// stretch undoes the squeeze. That is anamorphic widescreen, it is what the
+// N64 games that offered widescreen did, and on this machine it is a change to
+// the projection matrix and to nothing else. It costs no fill rate.
 //
-// ## How 16:9 works on a machine with a 4:3 signal
-//
-// The VI always outputs a 4:3 picture; what it scales into that picture is our
-// framebuffer, whatever shape it is. So a 16:9 mode is a 320x180 framebuffer
-// rendered with a 16:9 projection, and the only question is what the VI does
-// with it:
-//
-//   * **Stretch** displays it across the whole 4:3 raster. A television set to
-//     16:9 then stretches that back out, and the geometry comes out right. This
-//     is the mode for a widescreen television, and the picture fills it.
-//   * **Letterbox** asks the VI for a 16:9 picture area, which puts bars above
-//     and below on a 4:3 screen. The geometry is right on *any* television, and
-//     it is what a 4:3 CRT owner wants.
-//
-// Both draw the same 57,600 pixels instead of 76,800, so both are the same
-// saving. The concession is a hundred and eighty lines where there were two
-// hundred and forty; on a 16:9 display, 4:3 content has to lose something at
-// the sides or the top anyway.
+// Letterbox is a different arrangement of the same idea for a 4:3 set: ask the
+// VI for a 16:9 picture area, and the bars are in the signal. What matters for
+// this game is a detail of it -- that window is only ever 180 scanlines tall
+// (240 * (9/16) / (3/4)), so rendering 240 lines into it is work the VI throws
+// away on the way out. 320x180 is the *natively correct* height for letterbox,
+// not a compromise, and it is a quarter fewer pixels through the unit a console
+// session showed to be four fifths busy.
 typedef enum
 {
+    // 320x240, 4:3. What the game was built in.
     VideoAspect_4x3 = 0,
-    VideoAspect_16x9Stretch,   // fills a widescreen television
-    VideoAspect_16x9Letterbox, // correct on any television, with bars
+    // 320x240, 16:9 frustum, full raster. For a television set to stretch or
+    // "full". Every one of the 240 lines is displayed, so nothing is lost.
+    VideoAspect_16x9 = 1,
+    // 320x180 in a 16:9 window, bars above and below. Right on any television,
+    // and the only mode that draws fewer pixels.
+    VideoAspect_16x9Box = 2,
     VideoAspect_Count
 } VideoAspect;
 
@@ -55,9 +48,9 @@ void video_set_aspect(VideoAspect aspect);
 // The framebuffer the game is currently drawing into. Width never changes.
 int video_height(void);
 
-// Keeps the 3D viewport in step with the framebuffer. Called once a frame,
-// before anything places a camera: t3d works its aspect ratio out from the
-// viewport's size, so a camera placed against a stale one is a stretched shot.
+// Keeps the renderer in step with the mode. Called once a frame, before
+// anything places a camera: a shot placed against a stale aspect ratio is a
+// stretched shot.
 void video_update(void);
 
 #endif // VIDEO_H

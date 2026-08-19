@@ -25,6 +25,12 @@ typedef struct
     // Applied rather than saved, like everything else on this screen.
     VideoAspect aspect;
 
+    // The RDP's coverage antialiasing. Off by default because most of what it
+    // computes is thrown away before it reaches the screen -- see
+    // scene_set_antialias -- but it is a row rather than a decision, because
+    // the difference it does make is on a television and not in a measurement.
+    bool smoothing;
+
     // Whole steps rather than floats, because the row is drawn as a bar and a
     // bar has a number of segments. The sound layer holds the real values.
     int music;

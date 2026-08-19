@@ -15,19 +15,28 @@
 static VideoAspect currentAspect = VideoAspect_4x3;
 static int viewportHeight = 0;
 
+// The display aspect ratio each mode produces on the viewer's television --
+// which is what the camera has to project for, and is not the framebuffer's
+// own shape. See the note in video.h.
+static float aspect_ratio_for(VideoAspect aspect)
+{
+    return (aspect == VideoAspect_4x3) ? (4.0f / 3.0f) : (16.0f / 9.0f);
+}
+
 static resolution_t resolution_for(VideoAspect aspect)
 {
     switch (aspect)
     {
-    case VideoAspect_16x9Stretch:
-        // No aspect_ratio: the VI scales the framebuffer across the whole 4:3
-        // raster, and a television set to 16:9 stretches that into shape. The
-        // picture fills a widescreen set with no bars.
-        return (resolution_t){.width = SCREEN_WIDTH, .height = VIDEO_HEIGHT_16X9};
+    case VideoAspect_16x9:
+        // Same raster as 4:3. The widescreen is entirely in the projection:
+        // all 240 lines are displayed, so there is nothing to gain by drawing
+        // fewer of them and a quarter of the picture to lose.
+        return (resolution_t){.width = SCREEN_WIDTH, .height = VIDEO_HEIGHT_4X3};
 
-    case VideoAspect_16x9Letterbox:
-        // The VI is asked for a 16:9 picture area instead, so the bars are in
-        // the signal and the geometry is right on any television.
+    case VideoAspect_16x9Box:
+        // The VI is asked for a 16:9 picture area, which on a 4:3 raster is a
+        // window 180 scanlines tall. Drawing 180 is therefore drawing exactly
+        // what will be shown -- and a quarter fewer pixels than 4:3.
         return (resolution_t){.width = SCREEN_WIDTH, .height = VIDEO_HEIGHT_16X9,
                               .aspect_ratio = 16.0f / 9.0f};
 
@@ -62,8 +71,8 @@ const char *video_aspect_name(VideoAspect aspect)
     {
     // Short on purpose: this is drawn in a settings row at sixteen pixels,
     // inside a safe area two hundred and seventy pixels wide.
-    case VideoAspect_16x9Stretch: return "16:9 WIDE";
-    case VideoAspect_16x9Letterbox: return "16:9 BOX";
+    case VideoAspect_16x9: return "16:9";
+    case VideoAspect_16x9Box: return "16:9 BOX";
     case VideoAspect_4x3:
     default: return "4:3";
     }
@@ -88,6 +97,7 @@ void video_set_aspect(VideoAspect aspect)
     currentAspect = aspect;
     display_change(resolution_for(aspect), DEPTH_16_BPP, SCENE_FB_COUNT,
                    GAMMA_NONE, FILTERS_RESAMPLE);
+    viewportHeight = 0; // force video_update to reapply, height or not
     video_update();
 
     debugf("video: %s, %lux%lu\n", video_aspect_name(aspect),
@@ -117,9 +127,11 @@ void video_update(void)
     if (height == viewportHeight) return;
     viewportHeight = height;
 
-    // t3d derives the projection's aspect ratio from the viewport's size, and
-    // the scissor from it too, so this has to happen before a camera is placed
-    // rather than at draw time. A 320x180 viewport asks for 16:9 by arithmetic;
-    // there is no separate widescreen flag anywhere in the renderer.
+    // Two separate facts, and keeping them separate is the whole trick: the
+    // renderer clips to the framebuffer it has, and projects for the shape the
+    // television will show. In 16:9 those are 320x240 and 1.78 at the same
+    // time, which is exactly the case a viewport-derived aspect ratio cannot
+    // express.
     scene_set_viewport_size(SCREEN_WIDTH, height);
+    scene_set_projection_aspect(aspect_ratio_for(currentAspect));
 }

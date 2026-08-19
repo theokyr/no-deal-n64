@@ -7,6 +7,7 @@
 #include "autoplay.h"
 #include "fonts.h"
 #include "rendering.h"
+#include "scene/scene.h"
 #include "video.h"
 
 // The RCP's own performance counters, at the tail of the DP command registers.
@@ -227,9 +228,10 @@ void perf_parts_all(bool on)
 // belong in the same table because they are answers to the same question, and
 // because a variant measured in a different session against a different board
 // is not comparable to one measured in this one.
-#define SWEEP_STEP_WIDE (PerfPart_Count + 0)      // 320x180, a quarter fewer pixels
-#define SWEEP_STEP_WIDE_NOAA (PerfPart_Count + 1) // and without the RDP's coverage AA
-#define SWEEP_STEP_COUNT (PerfPart_Count + 2)
+#define SWEEP_STEP_WIDE (PerfPart_Count + 0)   // 16:9 anamorphic, same raster
+#define SWEEP_STEP_BOX (PerfPart_Count + 1)    // 16:9 letterbox, 320x180
+#define SWEEP_STEP_AA_ON (PerfPart_Count + 2)  // what smoothing would cost
+#define SWEEP_STEP_COUNT (PerfPart_Count + 3)
 
 typedef struct
 {
@@ -251,6 +253,7 @@ static void sweep_apply(void)
 {
     perf_parts_all(true);
     video_set_aspect(VideoAspect_4x3);
+    scene_set_antialias(false);
 
     if (sweep.step < 0)
     {
@@ -258,14 +261,21 @@ static void sweep_apply(void)
     }
     else if (sweep.step == SWEEP_STEP_WIDE)
     {
-        video_set_aspect(VideoAspect_16x9Stretch);
+        video_set_aspect(VideoAspect_16x9);
         snprintf(sweep.label, sizeof(sweep.label), "16:9");
     }
-    else if (sweep.step == SWEEP_STEP_WIDE_NOAA)
+    else if (sweep.step == SWEEP_STEP_BOX)
     {
-        video_set_aspect(VideoAspect_16x9Stretch);
-        perf_part_set(PerfPart_Aa, false);
-        snprintf(sweep.label, sizeof(sweep.label), "16:9 no aa");
+        video_set_aspect(VideoAspect_16x9Box);
+        snprintf(sweep.label, sizeof(sweep.label), "16:9 box");
+    }
+    else if (sweep.step == SWEEP_STEP_AA_ON)
+    {
+        // The only step that turns something *on*: antialiasing is off by
+        // default now, and what the table wants to say is what having it back
+        // would cost.
+        scene_set_antialias(true);
+        snprintf(sweep.label, sizeof(sweep.label), "aa on");
     }
     else
     {
@@ -301,6 +311,7 @@ void perf_sweep_stop(void)
     sweep.running = false;
     perf_parts_all(true);
     video_set_aspect(VideoAspect_4x3);
+    scene_set_antialias(false);
 }
 
 bool perf_sweep_running(void)

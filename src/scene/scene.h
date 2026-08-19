@@ -34,11 +34,36 @@ void scene_begin_2d(void);
 
 T3DViewport *scene_viewport(void);
 
-// Tells the renderer how big the framebuffer is. t3d works the projection's
-// aspect ratio out from the viewport's size and clips to it, so this is the
-// whole of what a widescreen mode changes on this side: a 320x180 viewport is
-// a 16:9 camera by arithmetic. src/video.c owns when it is called.
+// Tells the renderer how big the framebuffer is, which is what t3d clips to.
 void scene_set_viewport_size(int width, int height);
+
+// The aspect ratio the camera projects for, which is a different number from
+// the framebuffer's own -- and keeping them apart is the whole of how
+// widescreen works on a machine with a 4:3 signal.
+//
+// The VI always scales the framebuffer into a 4:3 picture. A television set to
+// stretch then pulls that picture out to 16:9, so a *pixel* is no longer
+// square and the framebuffer's own width over height says nothing about the
+// shape of what the viewer sees. Anamorphic widescreen is therefore a
+// projection change and not a resolution change: the same 320x240 raster, a
+// wider horizontal frustum, and the television undoing the squeeze. It costs
+// no fill rate at all, which is the opposite of what it sounds like.
+//
+// t3d_viewport_set_projection would work this out from the viewport's size,
+// which is exactly the assumption that has to be broken here.
+void scene_set_projection_aspect(float aspect);
+
+// Whether the RDP computes coverage antialiasing.
+//
+// It is off by default, and that is a measurement rather than a taste. t3d asks
+// for AA_STANDARD; antialiasing on *external* edges -- the silhouettes, which
+// is the half anybody would notice -- is only prepared by the RDP and has to be
+// finished by the VI, and this game asks the VI for FILTERS_RESAMPLE, which does
+// not finish it. So the expensive half was being computed and thrown away. On a
+// PAL console the wide grid spends 3.9 ms of a 25.9 ms frame on it, which is
+// fifteen per cent of the game for antialiasing on internal edges.
+void scene_set_antialias(bool on);
+bool scene_antialias(void);
 
 // Which of the SCENE_FB_COUNT slots this frame is writing. Only needed by code
 // that keeps its own per-framebuffer data.

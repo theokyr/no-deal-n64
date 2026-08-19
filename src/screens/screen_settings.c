@@ -5,6 +5,7 @@
 #include <rdpq.h>
 #include "../fonts.h"
 #include "../rendering.h"
+#include "../scene/scene.h"
 
 // The rows of the settings list. Volume and mute belong here too and are not
 // built yet; see docs/v2-audio.md milestone A6.
@@ -13,6 +14,7 @@ enum
     SettingRow_Music = 0,
     SettingRow_Effects,
     SettingRow_Widescreen,
+    SettingRow_Smoothing,
     SettingRow_Video,
     SettingRow_Count
 };
@@ -50,6 +52,7 @@ ScreenSettingsState *screen_settings_create()
     // the screen and returning shows the truth.
     screen->pal60 = screen_settings_pal60_available() && vi_get_refresh_rate() > 55.0f;
     screen->aspect = video_aspect();
+    screen->smoothing = scene_antialias();
     return screen;
 }
 
@@ -121,6 +124,14 @@ void screen_settings_draw(ScreenSettingsState *pScreenState)
             continue;
         }
 
+        if (row == SettingRow_Smoothing)
+        {
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, labelX, y, "^00Smoothing");
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, valueX, y, "^00%s",
+                             pScreenState->smoothing ? "ON" : "OFF");
+            continue;
+        }
+
         if (row == SettingRow_Video)
         {
             rdpq_text_printf(NULL, FONT_SIZE_BODY, labelX, y, "%sVideo",
@@ -155,11 +166,15 @@ void screen_settings_draw(ScreenSettingsState *pScreenState)
     switch (pScreenState->cursorPosition)
     {
     case SettingRow_Widescreen:
-        help = (pScreenState->aspect == VideoAspect_16x9Letterbox)
-                   ? "Right on any TV. Black bars."
-                   : (pScreenState->aspect == VideoAspect_16x9Stretch)
-                         ? "For a 16:9 TV set to stretch."
-                         : "16:9 also draws a faster frame.";
+        help = (pScreenState->aspect == VideoAspect_16x9Box)
+                   ? "Black bars. Right on any TV."
+                   : (pScreenState->aspect == VideoAspect_16x9)
+                         ? "Set the TV to stretch or full."
+                         : "16:9 widens the shot, not crops it.";
+        break;
+    case SettingRow_Smoothing:
+        help = pScreenState->smoothing ? "Softer edges. Costs 15%% of the frame."
+                                       : "Off buys back 15%% of the frame.";
         break;
     case SettingRow_Video:
         if (screen_settings_pal60_available())
@@ -240,6 +255,15 @@ void screen_settings_input(ScreenSettingsState *pScreenState, struct controller_
             if (next >= VideoAspect_Count) next = 0;
             pScreenState->aspect = (VideoAspect)next;
             video_set_aspect(pScreenState->aspect);
+            sound_play(SoundFx_Blip);
+        }
+        break;
+
+    case SettingRow_Smoothing:
+        if (keys.c[0].A || step)
+        {
+            pScreenState->smoothing = !pScreenState->smoothing;
+            scene_set_antialias(pScreenState->smoothing);
             sound_play(SoundFx_Blip);
         }
         break;

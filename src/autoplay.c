@@ -2,6 +2,7 @@
 
 #include "game.h"
 #include "perf.h"
+#include "video.h"
 #include "screens/screen.h"
 #include "screens/screen_playing.h"
 #include "state/state.h"
@@ -14,7 +15,15 @@ typedef struct
     unsigned rng;
     int offers;      // banker offers seen this game, so it eventually deals
     bool sweepPending; // run the profiler's sweep once, on the first wide grid
+    int videoFrames;   // frames on the current video mode
 } Autoplay;
+
+// How long the demonstration stays in one video mode before moving to the next.
+// About fifteen seconds, which is long enough to watch a camera or two through
+// it and to get a couple of `perf:` lines out of it -- and the whole reason the
+// modes are cycled at all is that "does 16:9 look right on my television" is
+// not a question an emulator can answer.
+#define AUTOPLAY_VIDEO_PERIOD 900
 
 static Autoplay autoplay;
 
@@ -212,6 +221,15 @@ struct controller_data autoplay_keys(struct controller_data keys)
     // measurement if the camera stays where it is for the length of it -- and
     // the two views the game waits for input in are the two worth sweeping.
     if (perf_sweep_running()) return keys;
+
+    // Once the sweep has been and gone, walk the three video modes. The sweep
+    // borrows the video mode for two of its steps, so this waits for it rather
+    // than fighting it for the display.
+    if (!autoplay.sweepPending && ++autoplay.videoFrames >= AUTOPLAY_VIDEO_PERIOD)
+    {
+        autoplay.videoFrames = 0;
+        video_set_aspect((VideoAspect)((video_aspect() + 1) % VideoAspect_Count));
+    }
 
     if (autoplay.wait > 0)
     {
