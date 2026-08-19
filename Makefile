@@ -3,6 +3,17 @@ TARGET := no-deal
 all: $(TARGET).z64
 .PHONY: all
 
+# Goals that build nothing for the N64 and therefore need no toolchain, so that
+# `make test` works on a machine that only has a host compiler.
+GOALS := $(if $(MAKECMDGOALS),$(MAKECMDGOALS),all)
+HOST_ONLY_GOALS := test clean
+ifeq ($(filter-out $(HOST_ONLY_GOALS),$(GOALS)),)
+N64_REQUIRED := 0
+else
+N64_REQUIRED := 1
+endif
+
+ifeq ($(N64_REQUIRED),1)
 # --- Toolchain discovery ----------------------------------------------------
 # libdragon lives at $(N64_INST). Honour it if already exported (this is what
 # `libdragon make` does inside its container), otherwise look in the usual
@@ -34,6 +45,7 @@ endif
 export N64_INST
 
 include $(N64_INST)/include/n64.mk
+endif # N64_REQUIRED
 
 SRC_DIR := src
 BUILD_DIR := build
@@ -86,6 +98,24 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	$(CC) -c $(CFLAGS) -o $@ $<
+
+# --- Host tests -------------------------------------------------------------
+# src/logic/ is platform-independent C, so the rules can be tested with the host
+# compiler instead of an emulator. Needs no N64 toolchain.
+HOST_CC ?= cc
+HOST_CFLAGS ?= -std=c11 -Wall -Wextra -O1 -g
+HOST_BUILD_DIR := build/host
+TEST_BIN := $(HOST_BUILD_DIR)/run_tests
+TEST_SRC := tests/test_nodeal.c src/logic/nodeal.c src/ui/money.c src/ui/grid.c
+
+$(TEST_BIN): $(TEST_SRC) $(wildcard src/logic/*.h src/ui/*.h)
+	@mkdir -p $(HOST_BUILD_DIR)
+	@echo "    [HOSTCC] $@"
+	$(HOST_CC) $(HOST_CFLAGS) -o $@ $(TEST_SRC) -lm
+
+test: $(TEST_BIN)
+	@$(TEST_BIN)
+.PHONY: test
 
 # Clean up build products
 clean:
