@@ -65,10 +65,12 @@ void screen_menu_update(ScreenMenuState *pScreenState)
 void screen_menu_draw_3d(ScreenMenuState *pScreenState)
 {
     // Framed so the character occupies the left of a 320x240 screen, leaving
-    // the right two thirds for the menu text. Shifting the camera target right
-    // pushes the subject left without rotating the model away from us.
-    const fm_vec3_t eye = {{0.55f, 1.05f, 3.10f}};
-    const fm_vec3_t target = {{0.95f, 0.95f, 0.0f}};
+    // the right two thirds for the menu text. Offsetting eye and target by the
+    // same amount on x pushes the subject left without rotating the model away
+    // from us. The distances are in scene units, where the host is 115 tall --
+    // see SCENE_UNITS_PER_BLENDER_UNIT.
+    const fm_vec3_t eye = {{40.0f, 62.0f, 170.0f}};
+    const fm_vec3_t target = {{40.0f, 58.0f, 0.0f}};
     scene_camera_look_at(&eye, &target, 55.0f);
 
     scene_frame_begin(RGBA32(12, 14, 34, 0xFF));
