@@ -13,37 +13,65 @@
 // volume has to be applied channel by channel.
 // A voice is a REGION, not a note. SF64 starts every region of a preset that
 // matches the key as part of one note, so a layered instrument costs more than
-// one voice per note -- the overdriven guitar in this bank resolves to two
-// instruments, which turns a thirteen-note peak into a twenty-two-voice one.
-// Reserving sixteen for it stole voices, and what it stole was the drums:
-// snare hits went missing on hardware, which is how this was found.
+// one voice per note. The overdriven guitar shipped as two stacked layers,
+// which turned a thirteen-note peak into a twenty-two-voice one; reserving
+// sixteen for that stole voices, and what it stole was the drums, so snare hits
+// went missing on hardware. The bank now keeps one layer per preset
+// (MAX_LAYERS in assets/music/bank.recipe) and the peak is thirteen again.
+//
+// Sixteen rather than thirteen because a cue that opens on a fuller chord than
+// the menu theme should not have to steal, and three spare voices are cheaper
+// than finding out in a living room that it did.
 #define SOUND_CHANNELS          32
 #define SOUND_MUSIC_FIRST        0
-#define SOUND_MUSIC_VOICES      24   // measured peak is 22; see tools/ notes
-#define SOUND_STING_FIRST       24
-#define SOUND_STING_VOICES       4   // the warmup peaks at four, unlayered
-#define SOUND_CH_ROOM           28   // studio tone, always on
-#define SOUND_CH_RING           29   // the banker's telephone
-#define SOUND_SFX_FIRST         30
-#define SOUND_SFX_VOICES         2   // NOT ENOUGH -- see below
-// That leaves two channels for sound effects, which is not a working budget and
-// is written here rather than discovered in A3. Something has to give when the
-// effects land, and the options are known: drop the guitar's second layer in
-// the bank (halving the most expensive part), let music steal from itself --
-// MIXER_PRIORITY_SFX is 64 against MIXER_PRIORITY_MUSIC's 192, so the mixer
-// already prefers to sacrifice an effect -- or accept fewer music voices during
-// gameplay than on the menu. Measuring which sounds worst is the work, not
-// picking a number now.
+#define SOUND_MUSIC_VOICES      16   // measured peak 13, one layer per preset
+#define SOUND_STING_FIRST       16
+#define SOUND_STING_VOICES       6   // short musical cues over the music
+#define SOUND_CH_ROOM           22   // studio tone, always on
+#define SOUND_CH_RING           23   // the banker's telephone
+#define SOUND_SFX_FIRST         24
+#define SOUND_SFX_VOICES         7   // round-robin one-shot pool
+// Channel 31 is deliberately left free: a stereo waveform occupies two
+// consecutive channels and it is forbidden to touch the second one until it
+// stops, so nothing may be assigned there. Keep every effect mono regardless.
 //
-// Note also that a stereo waveform occupies two consecutive channels and it is
-// forbidden to touch the second one, so keep every effect mono.
+// If the pool is ever oversubscribed the mixer sacrifices an effect rather than
+// the music, because MIXER_PRIORITY_SFX is 64 against MIXER_PRIORITY_MUSIC's
+// 192. That is the right way round and is why the pool can be small.
 
+// Long cues. One plays at a time, on its own synth, and all of them loop except
+// the ones that exist to cover a timed beat.
 typedef enum
 {
     SoundMusic_None = 0,
     SoundMusic_Menu,        // the warmup once, then the theme on a loop
+    SoundMusic_Board,       // under the grid, for most of the game
+    SoundMusic_Banker,      // the cutaway, over the offer delay
+    SoundMusic_Offer,       // under the deal / no deal decision
+    SoundMusic_Final,       // the player's own case, opening
     SoundMusic_Count
 } SoundMusic;
+
+// Short one-shot musical cues, played over whatever music is running. These
+// share one synth and one player slot: the previous one is closed before the
+// next is loaded, which is safe because mid64player_close does its work
+// synchronously (mid64.c) while mid64player_stop defers it.
+typedef enum
+{
+    SoundSting_None = 0,
+    SoundSting_Commit,          // the player's case is chosen
+    SoundSting_RevealJunk,      // a joke item
+    SoundSting_RevealGood,      // a small amount gone: good news
+    SoundSting_RevealFine,      // a middling amount
+    SoundSting_RevealBad,       // a large amount gone
+    SoundSting_RevealDisaster,  // the million
+    SoundSting_OfferLands,      // the banker's number appears
+    SoundSting_Deal,
+    SoundSting_NoDeal,
+    SoundSting_Win,
+    SoundSting_Lose,
+    SoundSting_Count
+} SoundSting;
 
 // Brings up the AI, the mixer, the instrument bank and the sequences. Safe to
 // call when the assets are missing: everything below then does nothing, and the
@@ -64,6 +92,22 @@ void sound_pump(void);
 // nothing inherit whatever is playing.
 void sound_music(SoundMusic cue);
 SoundMusic sound_music_current(void);
+
+// Plays a one-shot over the music, cutting any sting still sounding. Edge
+// triggered: call it at the moment the thing happens, not while it is true.
+void sound_sting(SoundSting sting);
+
+// Picks the reveal sting for a prize, given what the rules hold for that box:
+// a money value in `prizeValue`, or 0 with `trash` true for a joke item. The
+// tiers are inverted on purpose -- a revealed case is removed from the board,
+// so a large amount is bad news. See docs/v2-audio.md section 4.
+SoundSting sound_reveal_sting(int prizeValue, bool trash);
+
+// Picks the ending sting from what the player actually walks away with, which
+// is the only thing that makes an ending happy or sad. The rules' own outcome
+// flag cannot answer it: taking the deal is not losing, and keeping a case that
+// held a rubber duck is not winning.
+SoundSting sound_ending_sting(int amount);
 
 // False when the bank or the sequences did not load.
 bool sound_available(void);

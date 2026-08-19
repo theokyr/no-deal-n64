@@ -84,19 +84,56 @@ static void screen_playing_change_view(ScreenPlayingState *pScreenState, Playing
     case View_OpeningBoxes:
         pScreenState->revealedBoxIndex = -1;
         screen_playing_settle_cursor(pScreenState);
+        // The bed comes back after every beat that interrupted it, and asking
+        // for the cue that is already playing does nothing, so this is a
+        // restore rather than a restart.
+        sound_music(SoundMusic_Board);
         break;
     case View_BoxReveal:
         pScreenState->boxRevealDelay = BOX_REVEAL_DELAY_FRAMES;
+        // The prize is known before the lid moves, which is what lets the
+        // sting land with the flash rather than after it.
+        {
+            const int slot = pScreenState->revealedBoxIndex;
+            if (slot >= 0 && slot < NUM_BOXES)
+            {
+                const NoDealBox *box = &pScreenState->game.boxes[slot];
+                sound_sting(sound_reveal_sting(box->prizeValue, box->trashName != NULL));
+            }
+        }
         break;
     case View_BankerOffer:
         pScreenState->bankerOfferDelay = BANKER_OFFER_DELAY_FRAMES;
         pScreenState->noDealConfirmNeeded = false;
+        // The cutaway has its own cue and the offer has another; the second one
+        // arrives when the delay runs out, in screen_playing_update.
+        sound_music(SoundMusic_Banker);
         break;
     case View_FinalBoxReveal:
         pScreenState->finalRevealDelay = FINAL_REVEAL_DELAY_FRAMES;
+        sound_music(SoundMusic_Final);
         break;
     case View_GameOver:
+    {
+        // What the player leaves with, which is either the offer they took or
+        // whatever was in the case they kept -- and nothing at all if that case
+        // held a joke item.
+        const NoDealGame *game = &pScreenState->game;
+        const NoDealBox *playerBox = nodeal_player_box(game);
+        int take = 0;
+        if (game->outcome == NoDealOutcome_DealAccepted)
+        {
+            take = (int)game->acceptedOffer;
+        }
+        else if (playerBox && !playerBox->trashName)
+        {
+            take = playerBox->prizeValue;
+        }
+
+        sound_music(SoundMusic_None);
+        sound_sting(sound_ending_sting(take));
         break;
+    }
     }
 }
 
@@ -133,9 +170,10 @@ void screen_playing_init(ScreenPlayingState *pScreenState)
     // and the selection marker is text drawn over the case it is on.
     screen_playing_change_view(pScreenState, View_SelectingBox);
 
-    // Silence for now. The game's own cues are milestones A4 and A5; until they
-    // exist, leaving the menu theme running under a game would be worse than
-    // nothing. Returning to the menu restarts its warmup, which is the intent.
+    // Silence while the player picks the case they will keep. The menu theme
+    // must not follow them in, and the board bed does not start until there is
+    // a board to play under -- it arrives with View_OpeningBoxes, once the
+    // choice is made. Leaving this beat quiet is what makes that entrance land.
     sound_music(SoundMusic_None);
 }
 
@@ -368,7 +406,13 @@ void screen_playing_update(ScreenPlayingState *pScreenState)
         if (pScreenState->boxRevealDelay > 0) pScreenState->boxRevealDelay--;
         break;
     case View_BankerOffer:
-        if (pScreenState->bankerOfferDelay > 0) pScreenState->bankerOfferDelay--;
+        if (pScreenState->bankerOfferDelay > 0 && --pScreenState->bankerOfferDelay == 0)
+        {
+            // The cutaway is over and the number is on the table. The camera
+            // swings back at the same moment, so the sting is the cut.
+            sound_sting(SoundSting_OfferLands);
+            sound_music(SoundMusic_Offer);
+        }
         break;
     case View_FinalBoxReveal:
         if (pScreenState->finalRevealDelay > 0) pScreenState->finalRevealDelay--;
@@ -546,6 +590,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
         {
             if (nodeal_choose_player_box(&pScreenState->game, pScreenState->pendingBoxIndex))
             {
+                sound_sting(SoundSting_Commit);
                 screen_playing_follow_game(pScreenState);
             }
         }
@@ -583,6 +628,11 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
             if (keys.c[0].A || keys.c[0].start || keys.c[0].B)
             {
                 pScreenState->bankerOfferDelay = 0;
+                // Skipping a beat must produce the same sound as sitting
+                // through it; AGENTS.md's rule that every timed beat is
+                // skippable is a rule about the audio too.
+                sound_sting(SoundSting_OfferLands);
+                sound_music(SoundMusic_Offer);
             }
             break;
         }
@@ -592,6 +642,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
             if (keys.c[0].B)
             {
                 screen_playing_press_button(pScreenState, 1);
+                sound_sting(SoundSting_NoDeal);
                 if (nodeal_reject_deal(&pScreenState->game))
                 {
                     pScreenState->noDealConfirmNeeded = false;
@@ -606,6 +657,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
         else if (keys.c[0].start)
         {
             screen_playing_press_button(pScreenState, 0);
+            sound_sting(SoundSting_Deal);
             if (nodeal_accept_deal(&pScreenState->game))
             {
                 // Taking the deal skips the reveal of the player's own case.
