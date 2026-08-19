@@ -834,16 +834,38 @@ Sixty frames a second with the theme playing. The lesson is not about audio: a
 shot with no measurable headroom is a shot that cannot accept a new feature, and
 the game had five of those and did not know it.
 
+**Superseded the same day, by hardware.** That "sixty" is an `ares` number and
+`ares` is about 1.6× optimistic. A PAL console runs the menu at 24 320–26 854 µs
+and the silent board shot at 27 115–28 804 — about 37 fps, and about 36 with no
+audio at all. See section 3 of `docs/v2-presentation.md` for the full table.
+
+Two things survive that correction and one does not. The relative costs above
+are still right, and so is the finding that the menu was drawing more than it
+needed. What does not survive is the conclusion: the menu did not go back to
+sixty, because it had never been at sixty. **Audio is a passenger.** The board
+shot is the most expensive in the game, it is silent, and it was over budget
+before this document existed. Optimising the sound layer would not have moved
+it, and tuning voice counts against emulator frame times — which the rest of
+this section does at length — was measuring the wrong thing with the wrong
+instrument.
+
+The measurements below are kept rather than deleted, because the *shapes* they
+found are real and were confirmed on hardware: cost scales with reserved voices,
+the mixer is free until something plays, polling is free, and bank sample rate
+is a per-frame cost. Only the absolute numbers, and the verdicts drawn from
+comparing them to a vsync period, are wrong.
+
 **RDRAM: 51,232 bytes**, for the bank, two synths, two sequences, and sixteen
 voices with their ceiling raised to 96 kHz. That answers the RAM question that
 had been open since this document was written.
 
-**Still open, and now precisely: the gameplay cameras.** The wide grid runs
-17,089–18,118 µs with music playing, so when `MUS_BOARD` lands in A4 it will
-arrive at a shot with the same problem the menu had. Gameplay is silent today,
-which is the milestone's scope and not a solution. The levers are known and
-measured — fewer voices, a downsampled bank, one fewer character — and the
-choice between them is a design one.
+**Not open any more, and not ours: the gameplay cameras.** The wide grid runs
+27 115–28 804 µs on hardware *with no audio at all*, against a 16 715–20 031 µs
+frame. When `MUS_BOARD` lands in A4 it will arrive at a shot that is already
+40% over budget for reasons that have nothing to do with sound. That is a
+rendering problem and it gets its own session; the audio milestones continue
+against the emulator, which is a fine instrument for "does it play the right
+notes at the right time" and a useless one for "does it fit".
 
 ## 11. Open questions
 
@@ -898,7 +920,7 @@ Each is independently audible, and none blocks the others' assets.
 | A4 | The cue sheet wired, including the inverted reveal tiers | |
 | A5 | Stings, crowd, room tone | |
 | A6 | Settings: volume and mute | |
-| A7 | Hardware pass | |
+| A7 | Hardware pass | **partly done** — A1/A2 verified on a PAL console; it found three defects the emulator could not |
 
 A1 is deliberately first and deliberately small. The riskiest unknown in this
 whole document is not a format choice — both formats are real and both convert —
