@@ -46,6 +46,18 @@ T3DViewport *scene_viewport(void)
     return &viewport;
 }
 
+void scene_set_viewport_size(int width, int height)
+{
+    if (width <= 0 || height <= 0) return;
+    t3d_viewport_set_area(&viewport, 0, 0, width, height);
+
+    // The projection is rebuilt every frame by scene_camera_look_at, which
+    // reads the size set here -- but a screen that never places a camera would
+    // otherwise keep the aspect ratio it booted with.
+    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(60.0f),
+                                SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
+}
+
 int scene_frame_index(void)
 {
     return frameIndex;

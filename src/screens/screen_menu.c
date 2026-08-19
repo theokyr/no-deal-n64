@@ -3,6 +3,7 @@
 #include "../audio/sound.h"
 #include <rdpq.h>      // Include RDPQ
 #include "../fonts.h" // Include font definitions
+#include "../rendering.h"
 
 sprite_t *ferentinos;
 
@@ -83,7 +84,7 @@ void screen_menu_draw(ScreenMenuState *pScreenState)
     // and the set is the thing being looked at.
     if (pScreenState && pScreenState->inspectView != StudioView_Menu)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 6, 232, "^02camera %d",
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 6, screen_bottom_y(8), "^02camera %d",
                          (int)pScreenState->inspectView);
         return;
     }
@@ -102,15 +103,16 @@ void screen_menu_draw(ScreenMenuState *pScreenState)
     // graphics_set_color(0xFFFFFF, 0x00000000);
 
     /* Draw text using RDPQ */
-    rdpq_text_printf(NULL, FONT_SIZE_H1, 130, 100, "^00NO DEAL");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, 120, "^00Start Game");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, 140, "^00High Scores");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, 160, "^00Settings");
+    rdpq_text_printf(NULL, FONT_SIZE_H1, 130, screen_middle_y(100), "^00NO DEAL");
+    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, screen_middle_y(120), "^00Start Game");
+    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, screen_middle_y(140), "^00High Scores");
+    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, screen_middle_y(160), "^00Settings");
 
     /* Draw cursor using RDPQ */
     if (pScreenState != NULL)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 120 + (20 * pScreenState->cursorPosition), "^00->");
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20,
+                         screen_middle_y(120 + 20 * pScreenState->cursorPosition), "^00->");
     }
 }
 

@@ -34,6 +34,12 @@ void scene_begin_2d(void);
 
 T3DViewport *scene_viewport(void);
 
+// Tells the renderer how big the framebuffer is. t3d works the projection's
+// aspect ratio out from the viewport's size and clips to it, so this is the
+// whole of what a widescreen mode changes on this side: a 320x180 viewport is
+// a 16:9 camera by arithmetic. src/video.c owns when it is called.
+void scene_set_viewport_size(int width, int height);
+
 // Which of the SCENE_FB_COUNT slots this frame is writing. Only needed by code
 // that keeps its own per-framebuffer data.
 int scene_frame_index(void);

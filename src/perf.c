@@ -7,6 +7,7 @@
 #include "autoplay.h"
 #include "fonts.h"
 #include "rendering.h"
+#include "video.h"
 
 // The RCP's own performance counters, at the tail of the DP command registers.
 // libdragon declares these in the deprecated <rdp.h>, which also declares an
@@ -221,6 +222,15 @@ void perf_parts_all(bool on)
 #define SWEEP_SETTLE_FRAMES 20
 #define SWEEP_MEASURE_FRAMES 60
 
+// Steps past the last part are whole-frame variants rather than pieces of the
+// set: things that change what every pixel costs, or how many there are. They
+// belong in the same table because they are answers to the same question, and
+// because a variant measured in a different session against a different board
+// is not comparable to one measured in this one.
+#define SWEEP_STEP_WIDE (PerfPart_Count + 0)      // 320x180, a quarter fewer pixels
+#define SWEEP_STEP_WIDE_NOAA (PerfPart_Count + 1) // and without the RDP's coverage AA
+#define SWEEP_STEP_COUNT (PerfPart_Count + 2)
+
 typedef struct
 {
     bool running;
@@ -240,11 +250,29 @@ static PerfSweep sweep;
 static void sweep_apply(void)
 {
     perf_parts_all(true);
-    if (sweep.step >= 0) perf_part_set((PerfPart)sweep.step, false);
+    video_set_aspect(VideoAspect_4x3);
 
-    if (sweep.step < 0) snprintf(sweep.label, sizeof(sweep.label), "baseline");
-    else snprintf(sweep.label, sizeof(sweep.label), "no %s",
-                  perf_part_name((PerfPart)sweep.step));
+    if (sweep.step < 0)
+    {
+        snprintf(sweep.label, sizeof(sweep.label), "baseline");
+    }
+    else if (sweep.step == SWEEP_STEP_WIDE)
+    {
+        video_set_aspect(VideoAspect_16x9Stretch);
+        snprintf(sweep.label, sizeof(sweep.label), "16:9");
+    }
+    else if (sweep.step == SWEEP_STEP_WIDE_NOAA)
+    {
+        video_set_aspect(VideoAspect_16x9Stretch);
+        perf_part_set(PerfPart_Aa, false);
+        snprintf(sweep.label, sizeof(sweep.label), "16:9 no aa");
+    }
+    else
+    {
+        perf_part_set((PerfPart)sweep.step, false);
+        snprintf(sweep.label, sizeof(sweep.label), "no %s",
+                 perf_part_name((PerfPart)sweep.step));
+    }
 
     sweep.frame = 0;
     sweep.accWorkTicks = 0;
@@ -272,6 +300,7 @@ void perf_sweep_stop(void)
     if (!sweep.running) return;
     sweep.running = false;
     perf_parts_all(true);
+    video_set_aspect(VideoAspect_4x3);
 }
 
 bool perf_sweep_running(void)
@@ -332,7 +361,7 @@ void perf_sweep_update(void)
     }
 
     ++sweep.step;
-    if (sweep.step >= PerfPart_Count)
+    if (sweep.step >= SWEEP_STEP_COUNT)
     {
         debugf("sweep: done; baseline %lu us of work, vsync %lu us\n",
                (unsigned long)sweep.baseWorkUs,

@@ -69,9 +69,21 @@ void view_playing_input(ScreenPlayingState *pScreenState, struct controller_data
 
 #define BOARD_MARGIN 12
 #define BOARD_TOP 26
-#define BOARD_ROW_HEIGHT 14
 #define BOARD_ROWS 13
 #define BOARD_COLUMN_WIDTH 148
+
+// Thirteen rows have to fit between the heading and the bottom edge, and in a
+// widescreen mode there are sixty fewer lines to fit them in. The pitch is
+// therefore computed rather than written down: at 240 it comes out at the 14
+// this was authored with, and at 180 it comes out at 10, which is still two
+// pixels of air around an eight-pixel face.
+static int board_row_height(void)
+{
+    int pitch = (screen_height() - BOARD_TOP - 20) / BOARD_ROWS;
+    if (pitch > 14) pitch = 14;
+    if (pitch < 9) pitch = 9;
+    return pitch;
+}
 
 // A flat panel behind text, so that words are read against a known colour
 // rather than against whatever the camera happens to be pointing at. The set
@@ -96,9 +108,11 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
 
     const NoDealGame *game = &pScreenState->game;
 
+    const int rowHeight = board_row_height();
+
     ui_slab(BOARD_MARGIN - 4, BOARD_TOP - 20,
             SCREEN_WIDTH - BOARD_MARGIN + 4,
-            BOARD_TOP + BOARD_ROWS * BOARD_ROW_HEIGHT + 6);
+            BOARD_TOP + BOARD_ROWS * rowHeight + 6);
     rdpq_text_printf(NULL, FONT_SIZE_H2, BOARD_MARGIN, BOARD_TOP - 4, "^00IN PLAY");
 
     // The ladder, split down the middle: cheap on the left, big on the right,
@@ -122,7 +136,7 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
         money_format(value, sizeof(value), pScreenState->ladder[i]);
         rdpq_text_printf(NULL, FONT_SIZE_SMALL,
                          BOARD_MARGIN + column * BOARD_COLUMN_WIDTH,
-                         BOARD_TOP + 12 + row * BOARD_ROW_HEIGHT,
+                         BOARD_TOP + 12 + row * rowHeight,
                          taken ? "^02%s" : "^03%s", value);
     }
 
@@ -133,11 +147,11 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
         if (game->boxes[box].trashName && !game->boxes[box].isOpen) ++junk;
     }
     rdpq_text_printf(NULL, FONT_SIZE_SMALL, BOARD_MARGIN + BOARD_COLUMN_WIDTH,
-                     BOARD_TOP + 12 + 11 * BOARD_ROW_HEIGHT,
+                     BOARD_TOP + 12 + 11 * rowHeight,
                      junk ? "^00JUNK x%d" : "^02JUNK x%d", junk);
 
     rdpq_text_printf(NULL, FONT_SIZE_SMALL, BOARD_MARGIN,
-                     BOARD_TOP + 12 + 12 * BOARD_ROW_HEIGHT,
+                     BOARD_TOP + 12 + 12 * rowHeight,
                      "^02R PIN   Z HOLD");
 }
 
@@ -148,9 +162,12 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
 // place. It replaced prompt text scattered over the middle of the frame, which
 // in 2D sat on a plain background and in 3D sat on the set.
 
-#define CAPTION_TOP 196
-#define CAPTION_LINE 210
-#define CAPTION_PROMPT_Y 222
+// Measured from the bottom edge, because that is where a lower third lives --
+// it is against the bottom of the picture in both video modes, not forty-four
+// lines down from wherever the top happens to be.
+#define CAPTION_HEIGHT 44
+#define CAPTION_LINE_UP 30
+#define CAPTION_PROMPT_UP 18
 
 void view_playing_draw_caption(ScreenPlayingState *pScreenState)
 {
@@ -217,21 +234,24 @@ void view_playing_draw_caption(ScreenPlayingState *pScreenState)
         break;
     }
 
-    ui_slab(0, CAPTION_TOP, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+    ui_slab(0, screen_bottom_y(CAPTION_HEIGHT), SCREEN_WIDTH - 1,
+            screen_bottom_y(1));
 
     // The one line that is not a constant string: how many are left this round.
     if (line == NULL)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, CAPTION_LINE,
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, screen_bottom_y(CAPTION_LINE_UP),
                          "^00%d more to open.", count);
     }
     else if (line[0])
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, CAPTION_LINE, "^00%s", line);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, screen_bottom_y(CAPTION_LINE_UP),
+                         "^00%s", line);
     }
 
     if (prompt[0])
     {
-        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 10, CAPTION_PROMPT_Y, "^02%s", prompt);
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 10, screen_bottom_y(CAPTION_PROMPT_UP),
+                         "^02%s", prompt);
     }
 }

@@ -5,7 +5,9 @@
 #include "game.h"
 #include "autoplay.h"
 #include "fonts.h"
+#include "rendering.h"
 #include "perf.h"
+#include "video.h"
 #include "scene/scene.h"
 #include "audio/sound.h"
 #include "screens/screen_settings.h"
@@ -58,11 +60,12 @@ static void game_load_fonts(void)
 
 void game_init()
 {
-    display_init(RESOLUTION_320x240, DEPTH_16_BPP, SCENE_FB_COUNT, GAMMA_NONE, ANTIALIAS_RESAMPLE);
+    video_init();
     // Models are stored compressed by mkasset -c 2.
     asset_init_compression(2);
     dfs_init(DFS_DEFAULT_LOCATION);
     rdpq_init();
+    video_update();
     perf_init();
     autoplay_init();
     scene_init();
@@ -122,6 +125,11 @@ void game_studio_idle_draw(void)
 
 void game_update()
 {
+    // Before anything places a camera: t3d takes its aspect ratio from the
+    // viewport's size, so a mode change has to reach the renderer ahead of the
+    // shot rather than at draw time.
+    video_update();
+
     // The music state machine, which is where the menu warmup hands over to the
     // theme it leads into. Once a frame, before the screens, so a screen that
     // changes cue this frame is not competing with a handoff from the last one.
@@ -210,7 +218,7 @@ void game_draw()
         // hardware run cannot otherwise tell you whether the cart is listening
         // or what the AI actually settled on, and both have sent someone after
         // the wrong bug here.
-        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 8, 224,
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 8, screen_bottom_y(16),
                          "^00%s  %dv  %d Hz  usb %s  %s  cam %d",
                          sound_available() ? "snd" : "SND OFF", SOUND_MUSIC_VOICES,
                          sound_available() ? audio_get_frequency() : 0,

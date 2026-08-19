@@ -4,6 +4,7 @@
 #include "../screens/screen.h"
 #include <rdpq.h>
 #include "../fonts.h"
+#include "../rendering.h"
 
 // Define font ID (assuming it's 1 as set in game.c)
 // #define FONT_PACIFICO 1
@@ -36,7 +37,7 @@ void screen_high_scores_draw(ScreenHighScoresState *pScreenState)
 
     rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 44, "^00HIGH SCORES");
     rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^02Not implemented yet");
-    rdpq_text_printf(NULL, FONT_SIZE_SMALL, 20, 226, "^00B  BACK");
+    rdpq_text_printf(NULL, FONT_SIZE_SMALL, 20, screen_bottom_y(14), "^00B  BACK");
 }
 
 void screen_high_scores_input(ScreenHighScoresState *pScreenState, struct controller_data keys)

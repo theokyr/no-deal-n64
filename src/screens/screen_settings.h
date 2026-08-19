@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <libdragon.h>
 
+#include "../video.h"
+
 typedef struct
 {
     int cursorPosition;
@@ -18,6 +20,10 @@ typedef struct
     // so defaulting it on would make the game unbootable on somebody's setup
     // for the sake of a refresh rate.
     bool pal60;
+
+    // 4:3, or one of the two ways a machine with a 4:3 signal can show 16:9.
+    // Applied rather than saved, like everything else on this screen.
+    VideoAspect aspect;
 
     // Whole steps rather than floats, because the row is drawn as a bar and a
     // bar has a number of segments. The sound layer holds the real values.
