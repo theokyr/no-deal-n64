@@ -66,7 +66,6 @@ static const StudioPlacement placements[] = {
     {StudioModel_CaseOpen, {2.30f, TABLE_TOP_Y, -1.12f}, {0, -14, 0}, 1.0f, V(Menu)},
     {StudioModel_CashSmall, {2.92f, TABLE_TOP_Y, -1.04f}, {0, -30, 0}, 1.0f, V(Menu)},
     {StudioModel_CashMedium, {3.35f, TABLE_TOP_Y, -0.98f}, {0, -18, 0}, 1.0f, V(Menu)},
-    {StudioModel_CashLarge, {4.15f, 0.0f, -0.35f}, {0, -12, 0}, 1.0f, V(Menu)},
     {StudioModel_TrashSpoon, {2.18f, TABLE_TOP_Y, -0.40f}, {0, 0, 0}, 1.0f, V(Menu)},
     {StudioModel_TrashPencil, {2.38f, TABLE_TOP_Y, -0.34f}, {0, 0, 0}, 1.0f, V(Menu)},
     {StudioModel_TrashDuck, {2.82f, TABLE_TOP_Y, -0.30f}, {0, 0, 0}, 1.0f, V(Menu)},
@@ -84,8 +83,17 @@ static const StudioPlacement placements[] = {
      V(WideGrid) | V(CaseReveal) | V(OfferTable) | V(PlayerCase)},
 
     // Two show models beside the grid. One mesh, one texture, two matrices.
+    //
+    // Only one of them is on the menu, and the large cash stack has gone from it
+    // entirely. The menu was the most expensive shot in the game -- it is the
+    // one place that drew the whole inventory at once, which was a test of the
+    // asset pipeline rather than a composition -- and it was the shot with the
+    // least room for the music to fit into. On the menu the host is the subject
+    // and stands centre-left, so the model that stayed is the one on the far
+    // side of him; during a game they flank the grid and both are needed for
+    // the symmetry to read.
     {StudioModel_ShowModel, {-4.0f, 0.0f, -2.1f}, {0, 28, 0}, 1.0f,
-     V(Menu) | V(WideGrid)},
+     V(WideGrid)},
     {StudioModel_ShowModel, {4.0f, 0.0f, -2.1f}, {0, -28, 0}, 1.0f,
      V(Menu) | V(WideGrid)},
 

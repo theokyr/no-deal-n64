@@ -141,7 +141,33 @@ def chunk(cid, body):
     return out + b"\0" if len(body) & 1 else out
 
 
-def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False):
+def resample(pcm, ratio):
+    """Linearly resample signed 16-bit mono PCM by `ratio` output/input frames.
+
+    Linear is the right amount of effort here: the mixer resamples again on the
+    RSP at playback, and every note is pitch-shifted anyway, so a better kernel
+    would be polishing something that gets re-interpolated a moment later.
+    """
+    count = len(pcm) // 2
+    out_count = max(1, int(count * ratio))
+    source = struct.unpack(f"<{count}h", pcm[:count * 2])
+    out = []
+    step = count / out_count
+    position = 0.0
+    for _ in range(out_count):
+        index = int(position)
+        if index + 1 < count:
+            fraction = position - index
+            value = source[index] + (source[index + 1] - source[index]) * fraction
+        else:
+            value = source[count - 1]
+        out.append(int(max(-32768, min(32767, value))))
+        position += step
+    return struct.pack(f"<{len(out)}h", *out), out_count
+
+
+def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
+           resample_hz=0):
     chunks, info = read_riff(sf2_bytes)
     for required in (b"phdr", b"pbag", b"pgen", b"inst", b"ibag", b"igen", b"shdr", b"smpl"):
         if required not in chunks:
@@ -257,15 +283,33 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False)
     sample_map = {}
     new_smpl = bytearray()
     new_shdr = bytearray()
+    resampled = 0
     for new_index, old_index in enumerate(sorted(keep_samples)):
         record = shdr[old_index]
         start, end, loop_start, loop_end, rate = struct.unpack("<IIIII", record[20:40])
         offset = len(new_smpl) // 2
-        new_smpl += smpl[start * 2:end * 2]
+        length = end - start
+        data = smpl[start * 2:end * 2]
+
+        # SF64 streams every sounding voice from ROM, so a sample's rate is a
+        # per-frame DMA cost and not only a ROM one. Halving it halves the bytes
+        # a held note pulls off the cartridge every audio buffer.
+        if resample_hz and rate > resample_hz and length > 1:
+            ratio = resample_hz / rate
+            data, new_length = resample(data, ratio)
+            loop_start = start + int((loop_start - start) * ratio)
+            loop_end = start + int((loop_end - start) * ratio)
+            loop_end = min(loop_end, start + new_length)
+            loop_start = min(loop_start, loop_end)
+            length = new_length
+            rate = resample_hz
+            resampled += 1
+
+        new_smpl += data
         new_smpl += b"\0" * (SAMPLE_PADDING * 2)
         sample_map[old_index] = new_index
         new_shdr += record[:20] + struct.pack(
-            "<IIIII", offset, offset + (end - start),
+            "<IIIII", offset, offset + length,
             offset + (loop_start - start), offset + (loop_end - start), rate) + record[40:]
 
     # Re-point stereo links, or demote to mono where the partner went away.
@@ -339,9 +383,10 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False)
             + chunk(b"LIST", b"pdta" + pdta))
 
     if verbose:
+        note = f", {resampled} resampled to {resample_hz} Hz" if resampled else ""
         print(f"  presets {len(phdr) - 1} -> {len(preset_zones)}, "
               f"instruments {len(inst) - 1} -> {len(instrument_zones)}, "
-              f"samples {len(shdr) - 1} -> {len(keep_samples)}")
+              f"samples {len(shdr) - 1} -> {len(keep_samples)}{note}")
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
@@ -516,6 +561,10 @@ def main():
                              "e.g. kit.sf2:drums or brass.sf2:56,57. An unrestricted "
                              "source supplies whatever is left, in the order given")
     parser.add_argument("--out", required=True, help="trimmed .sf2 to write")
+    parser.add_argument("--resample", type=int, default=0, metavar="HZ",
+                        help="downsample every sample above HZ. SF64 streams from "
+                             "ROM while a note sounds, so this buys frame time, "
+                             "not just ROM")
     parser.add_argument("--all-keys", action="store_true",
                         help="keep every key of each instrument, not only those played")
     args = parser.parse_args()
@@ -544,7 +593,7 @@ def main():
             continue
         print(f"  {os.path.basename(path)}:")
         parts.append(subset(blob, assigned[path], keep_all_keys=args.all_keys,
-                            lend_kit=path in drum_sources))
+                            lend_kit=path in drum_sources, resample_hz=args.resample))
 
     if not parts:
         raise SystemExit("no bank given holds any instrument this music plays")

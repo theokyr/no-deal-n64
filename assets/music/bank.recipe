@@ -12,6 +12,12 @@
 # large, and they are not ours. Each has a .LICENCE.txt beside it. See
 # docs/v2-audio.md for where they came from and what the alternatives sounded
 # like.
+#
+# Samples are downsampled to 22050 Hz on the way in. That is not a ROM
+# economy -- SF64 streams every sounding voice off the cartridge, so a sample's
+# rate is a cost the game pays every frame the note is held. Measured: this cue
+# went from 1,379 to 965 microseconds a frame.
+RESAMPLE 22050
 
 # The kit. Chaos Bank's is the fullest of the thirteen auditioned.
 banks/chaosbank-v1-9.sf2:drums

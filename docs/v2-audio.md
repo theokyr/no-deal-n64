@@ -482,6 +482,12 @@ The consequence is worth stating plainly, because it inverts the obvious advice:
 bank both come out as whatever their four relevant instruments weigh. Choose on
 sound. `make auditions` reports the trimmed figure for exactly this reason.
 
+**What the trimmed size does still cost is frame time**, which section 10 found
+the hard way: SF64 streams every sounding voice from ROM, so a bank made of
+44 kHz multisamples is more expensive to *play* than one made of 22 kHz ones,
+every frame a note is held. Choose on sound, then downsample with
+`--resample`.
+
 Trimming is an authoring step rather than part of `make`, for the same reason
 `make models` is: source banks are large, not ours, and gitignored, while the
 trimmed `nodeal.sf2` is small enough to commit — so an ordinary build still needs
@@ -748,21 +754,110 @@ switched at a bar line, rather than one sequence with internal loop points.
 
 ---
 
-## 10. Open questions
+## 10. What bringing the sound up actually showed (2026-08-19)
+
+Milestone A1 was deliberately the first and deliberately small, on the argument
+that the riskiest unknown was not a format choice but whether the mixer and
+Tiny3D fit in one frame together. That was the right guess, and the answer was
+no — until the set gave something back. Everything below is measured under
+`ares`, which runs an RSP interpreter and is not a timing reference for
+hardware; the comparisons between rows are worth more than the rows.
+
+**Two MID64 players must not share one synth.** The menu warmup handing over to
+the theme asserted inside libdragon: `sf64 midi_target: clock went backwards`.
+The synth carries an absolute sample clock. `mid64player_stop` only *requests* a
+stop — the work happens later on a mixer event and resets that clock to the
+stopping player's position — while `mid64player_play` resets it to zero,
+synchronously. Hand over between two players on one synth and those land in
+either order, and when the stop lands second the next `process()` sees time
+running backwards. It cannot be ordered around from outside, so the warmup and
+the theme get a synth each. That also settles the open question about two
+`sf64_synth_t` sharing one `sf64_bank_t`: they do, the bank is borrowed, and it
+costs nothing.
+
+**The mixer costs nothing until something plays.** With `audio_init`,
+`mixer_init` and the bank all up but no sequence running, the menu held
+16,714 µs — the same to within three microseconds as before any audio existed.
+Every microsecond below is the cost of *playing*, not of having a mixer.
+
+**Polling more often is free.** Three `mixer_try_play()` calls a frame and one
+measured the same, 18,093 against 18,148. The overlay switch that rspq
+instruments is real but is not what this costs, so bracketing the 3D pass with
+extra polls buys underrun protection for nothing. Keep doing it.
+
+**The cost is per voice, and it is streaming.** Frame time against reserved
+polyphony, on the same music:
+
+| Voices | µs/frame | over silent |
+|---:|---:|---:|
+| 8 | 17,422 | +708 |
+| 12 | 17,673 | +959 |
+| 16 | 18,093 | +1,379 |
+
+About 85 µs per voice. And halving the *output* sample rate barely moved it —
+44,100 Hz cost 18,093, 32,000 cost 18,008, 22,050 cost 17,842 — which rules out
+the mixing itself and points at the per-note work. `sf64_load` calls
+`wav64_loadfd(fd, name, NULL)`, and a NULL parameter block means
+`WAV64_STREAMING_FULL`: **SF64 streams every sounding voice off the cartridge,
+always, with no way to preload it.**
+
+**So a bank's sample rate is a per-frame cost, not a ROM one.** This corrects
+section 6, which said size was only ROM and to choose purely on sound. Choose on
+sound — but then downsample, because the bytes a held note pulls off the ROM
+every audio buffer are proportional to its sample rate:
+
+| Bank | `.sf64` | µs/frame | over silent |
+|---|---:|---:|---:|
+| the 27 KB hybrid | 27,100 B | 17,462 | +748 |
+| Combo C as chosen | 378,799 B | 18,093 | +1,379 |
+| **Combo C at 22 kHz** | **212,720 B** | **17,679** | **+965** |
+
+`sf_subset.py --resample` does it, and `RESAMPLE 22050` in `bank.recipe` records
+it. Thirty percent of the frame cost and forty-four percent of the ROM, for a
+halved sample rate on material that is going out of a 1996 console into a
+television.
+
+**The set had no headroom, and that was the actual problem.** Section 3 recorded
+every camera at about 16.7 ms and said plainly that this meant "kept up", not
+"how much room". It meant almost none. The menu drew the entire asset
+inventory — which was a test of the asset pipeline rather than a composition,
+and section 8 of `docs/v2-presentation.md` says so — and it was also the shot
+with the least room for music to fit into. Dropping one of the two show models
+and the large cash stack from the menu, and nothing else, put it back:
+
+| | µs/frame |
+|---|---:|
+| menu, music, before the trim | 18,093 |
+| menu, music, after | **16,690–16,736** |
+
+Sixty frames a second with the theme playing. The lesson is not about audio: a
+shot with no measurable headroom is a shot that cannot accept a new feature, and
+the game had five of those and did not know it.
+
+**RDRAM: 51,232 bytes**, for the bank, two synths, two sequences, and sixteen
+voices with their ceiling raised to 96 kHz. That answers the RAM question that
+had been open since this document was written.
+
+**Still open, and now precisely: the gameplay cameras.** The wide grid runs
+17,089–18,118 µs with music playing, so when `MUS_BOARD` lands in A4 it will
+arrive at a shot with the same problem the menu had. Gameplay is silent today,
+which is the milestone's scope and not a solution. The levers are known and
+measured — fewer voices, a downsampled bank, one fewer character — and the
+choice between them is a design one.
+
+## 11. Open questions
 
 1. **Does the seam land cleanly on hardware?** Switching `mid64player`s costs a
    load and a `mixer_ch_stop` sweep; whether that is audible between bar sixteen
    and bar one is unknown until it runs.
-2. **Two `sf64_synth_t` sharing one `sf64_bank_t`.** The bank is documented as
-   borrowed and must outlive the synth, which implies sharing is fine, but no
-   example on this machine does it. If it does not work, stings move onto the
-   music synth's spare MIDI channels instead.
-3. **What does the mixer cost against Tiny3D?** Both are RSP overlays and the
-   per-camera `perf:` line is already in place to answer it — the first real
-   measurement should be taken the frame audio starts, on the wide grid shot,
-   which is the busiest.
-4. **How much RDRAM?** `sys_get_heap_stats` around `mixer_init` and the SFX
-   preload, as libdragon's own example does.
+2. ~~**Two `sf64_synth_t` sharing one `sf64_bank_t`.**~~ **Answered: they do**,
+   and the design now requires it — see section 10, where sharing one synth
+   between two sequences turned out to be the thing that does not work.
+3. ~~**What does the mixer cost against Tiny3D?**~~ **Measured: about 85 µs per
+   reserved voice, and it is sample streaming rather than mixing.** See section
+   10. What remains open is the same question on real hardware.
+4. ~~**How much RDRAM?**~~ **51,232 bytes** for the bank, two synths, two
+   sequences and sixteen voices. SFX are not in that figure yet.
 5. **Which bank?** Open, and now purely an artistic question — thirteen
    candidates are in the tree and rendered, and the decision is a listening one.
    The likely shape is a hybrid: a kit from one bank under melodics from
@@ -783,15 +878,15 @@ switched at a bar line, rather than one sequence with internal loop points.
 
 ---
 
-## 11. Milestones
+## 12. Milestones
 
 Each is independently audible, and none blocks the others' assets.
 
 | | Milestone | State |
 |---|---|---|
 | A0 | Pipeline: Ableton → merged MIDI → MID64 → ROM, Makefile rules, `make songs` | **done** |
-| A1 | `audio_init`/`mixer_init`, the per-frame poll, one sound on a button, frame cost re-measured per camera | |
-| A2 | The bank: audition candidates, pick one, `make bank`, and play `menu_warmup` → `menu_main` on the menu | |
+| A1 | `audio_init`/`mixer_init`, the per-frame poll, frame cost re-measured per camera | **done** — and it found the headroom problem in section 10 |
+| A2 | The bank: audition candidates, pick one, `make bank`, and play `menu_warmup` → `menu_main` on the menu | **done** — thirteen auditioned, Combo C chosen, 60 fps on the menu |
 | A3 | The SFX layer: the twelve samples, the pool, pitch variation | |
 | A4 | The cue sheet wired, including the inverted reveal tiers | |
 | A5 | Stings, crowd, room tone | |

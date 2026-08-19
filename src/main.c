@@ -3,6 +3,7 @@
 #include <rdpq.h>
 #include "game.h"
 #include "scene/scene.h"
+#include "audio/sound.h"
 
 // How often the frame-rate report is printed, in frames. The 3D scene is the
 // first thing in this game with a performance budget worth arguing about, and
@@ -62,13 +63,25 @@ int main(void)
         rdpq_attach(disp, display_get_zbuf());
 
         game_update();
+
+        /* The mixer is an rspq overlay, exactly like Tiny3D's microcode, and it
+           only gets to run when something asks it to. One call per frame is not
+           enough once the set is being drawn -- jam entries that render heavily
+           bracket their draw calls the same way -- so it is pumped either side
+           of the frame's expensive part rather than once at the top. */
+        sound_pump();
+
         game_draw();
+
+        sound_pump();
 
         /* Detach RDPQ and trigger the graphics display */
         rdpq_detach_show();
 
         /* RDPQ detach handles vsync, no need for wait_ms */
-        
+
+        sound_pump();
+
         game_update_input();
 
         report_frame_rate();

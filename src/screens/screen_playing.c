@@ -5,6 +5,7 @@
 #include "screen_playing.h"
 #include "../rendering.h"
 #include "../game.h"
+#include "../audio/sound.h"
 #include "../ui/money.h"
 #include "../fonts.h"
 #include "views/playing/view_starting_box_selection.h"
@@ -131,6 +132,11 @@ void screen_playing_init(ScreenPlayingState *pScreenState)
     // No sprites: the cases, their numbers and the board are all geometry now,
     // and the selection marker is text drawn over the case it is on.
     screen_playing_change_view(pScreenState, View_SelectingBox);
+
+    // Silence for now. The game's own cues are milestones A4 and A5; until they
+    // exist, leaving the menu theme running under a game would be worse than
+    // nothing. Returning to the menu restarts its warmup, which is the intent.
+    sound_music(SoundMusic_None);
 }
 
 void screen_playing_destroy(ScreenPlayingState *pScreenState)

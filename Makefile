@@ -273,9 +273,10 @@ BANK_RECIPE := $(MUSIC_DIR)/bank.recipe
 
 bank:
 	@if [ ! -f "$(BANK_RECIPE)" ]; then echo "No $(BANK_RECIPE)"; exit 1; fi
-	@sources=""; \
+	@sources=""; flags=""; \
 	while read -r line; do \
 		case "$$line" in ''|'#'*) continue;; esac; \
+		case "$$line" in RESAMPLE\ *) flags="$$flags --resample $${line#RESAMPLE }"; continue;; esac; \
 		path="$(MUSIC_DIR)/$${line%%:*}"; \
 		suffix="$${line#*:}"; \
 		if [ "$$suffix" = "$$line" ]; then suffix=""; else suffix=":$$suffix"; fi; \
@@ -286,7 +287,7 @@ bank:
 		fi; \
 		sources="$$sources --bank $$path$$suffix"; \
 	done < $(BANK_RECIPE); \
-	$(PYTHON) tools/sf_subset.py $$sources \
+	$(PYTHON) tools/sf_subset.py $$flags $$sources \
 		--out $(MUSIC_DIR)/nodeal.sf2 $(wildcard $(MUSIC_DIR)/*.mid)
 .PHONY: bank
 

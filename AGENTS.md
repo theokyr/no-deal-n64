@@ -378,6 +378,21 @@ short version of what will otherwise cost you an afternoon:
   from 999,459 to 35,716 bytes of SF64 while rendering bit-identical audio. It is
   an authoring step, so **re-run it whenever a song gains an instrument** — the
   missing preset is silent, not an error.
+- **Two MID64 players must not share one synth.** The synth carries an absolute
+  sample clock; `mid64player_stop` defers its work to a mixer event that resets
+  that clock forward, while `mid64player_play` resets it to zero synchronously.
+  Hand over between two sequences on one synth and libdragon asserts `sf64
+  midi_target: clock went backwards`. Give each concurrent sequence its own
+  synth -- they can share one bank, which is borrowed rather than owned.
+- **SF64 streams every sounding voice off the cartridge and cannot be told not
+  to** (`sf64_load` passes NULL load parameters, which means
+  `WAV64_STREAMING_FULL`). So a bank's sample rate is a cost paid every frame a
+  note is held, not just ROM: downsampling the bank to 22 kHz took the menu cue
+  from 1,379 to 965 microseconds a frame. `RESAMPLE` in `assets/music/bank.recipe`.
+- **Polling the mixer more often is free; playing is what costs.** One
+  `mixer_try_play()` a frame and three measured the same, and the mixer with
+  nothing playing costs nothing at all -- about 85 microseconds per reserved
+  voice is the real figure.
 - **SF64 silently drops filters, modulation envelopes and both LFOs.** A patch
   built on a filter sweep converts cleanly and plays flat, so audition banks
   with `make auditions`, which reports how many instruments each bank loses.

@@ -5,6 +5,7 @@
 #include "game.h"
 #include "fonts.h"
 #include "scene/scene.h"
+#include "audio/sound.h"
 
 State *state;
 bool debug = false;
@@ -57,6 +58,11 @@ void game_init()
 
     game_load_fonts();
 
+    // Before state_create, for the same reason studio_init runs there: the
+    // instrument bank outlives every screen, and reloading it on a screen
+    // change would throw away a few hundred kilobytes of streaming setup.
+    sound_init();
+
     state = state_create();
 }
 
@@ -94,6 +100,11 @@ void game_studio_idle_draw(void)
 
 void game_update()
 {
+    // The music state machine, which is where the menu warmup hands over to the
+    // theme it leads into. Once a frame, before the screens, so a screen that
+    // changes cue this frame is not competing with a handoff from the last one.
+    sound_update();
+
     switch (state->currentScreen)
     {
     case ScreenMenu:

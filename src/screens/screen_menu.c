@@ -1,5 +1,6 @@
 #include "screen_menu.h"
 #include "../game.h"
+#include "../audio/sound.h"
 #include <rdpq.h>      // Include RDPQ
 #include "../fonts.h" // Include font definitions
 
@@ -24,6 +25,12 @@ void screen_menu_init(ScreenMenuState *pScreenState)
 {
     ferentinos = sprite_load("rom://ferentinos.sprite");
     (void)pScreenState; // the set is owned by State and is already loaded
+
+    // Unconditional, because asking for the cue that is already playing does
+    // nothing. That is what lets high scores and settings say nothing at all
+    // and keep the theme running, while arriving from a finished game -- which
+    // did change the cue -- replays the warmup that leads into it.
+    sound_music(SoundMusic_Menu);
 }
 
 void screen_menu_destroy(ScreenMenuState *pScreenState)
