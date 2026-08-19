@@ -51,7 +51,12 @@ int scene_frame_index(void);
 // diagnostic at all (see AGENTS.md). The far plane has to clear the whole
 // studio, which is twelve Blender units -- 768 of these -- across.
 #define SCENE_NEAR_PLANE 30.0f
-#define SCENE_FAR_PLANE 3000.0f
+// The set is twelve Blender units across, which is 768 of these, and the
+// furthest thing any camera looks at is about 530 away. 3000 was generous to
+// the point of costing something: the depth buffer is 16 bits and its
+// resolution is spent over whatever range this covers, which is what let a
+// decal four tenths of a unit off a surface z-fight with it.
+#define SCENE_FAR_PLANE 1200.0f
 
 // Points the camera at a target. Angles in the projection are degrees.
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees);

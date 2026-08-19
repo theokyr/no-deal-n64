@@ -601,6 +601,17 @@ consistent and the result was a D-pad that went somewhere other than where it
 pointed — reported by a player, not by a test, because nothing in either half
 was wrong on its own.
 
+**A decal needs clearance measured in scene units.** The case number plate was
+authored 0.062 Blender units off a face that ends at 0.055 — seven thousandths
+of a unit, which is four tenths of a scene unit, which is far below what a
+16-bit depth buffer can resolve at four metres. The plate and the case face
+fought, and because a quad is two triangles the winner changed across the
+diagonal, so every case in the grid looked *sheared in half*. It presents as a
+geometry problem, or as affine texture mapping, and is neither. The far plane
+came down from 3000 to 1200 at the same time: the set is 768 units across and
+the furthest thing any camera looks at is about 530, so the rest of that range
+was depth precision being given away for nothing.
+
 **One shared interface is what kept the rules out of the renderer.** Everything
 the set knows about the game arrives through `StudioDressing`: a plain value,
 no pointers, filled from a `NoDealGame` once a frame and read during placement

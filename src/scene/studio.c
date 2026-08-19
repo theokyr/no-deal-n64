@@ -170,10 +170,18 @@ static const float playerCasePosition[3] = {2.34f, TABLE_TOP_Y, -1.04f};
 #define PLAYER_CASE_ROTATION_Y (-22.0f)
 
 // The number decal stands on the case's front face, in its upper half. The
-// case is 0.11 thick and 0.34 tall (tools/blender_build_assets.py), so half
-// the thickness plus a hair clears the surface without z-fighting.
+// case is 0.11 thick and 0.34 tall (tools/blender_build_assets.py), so the
+// offset has to clear half the thickness -- and then some.
+//
+// "And then some" is the whole point. At 0.062 the decal stood four tenths of
+// a scene unit proud of the face, which sounds like clearance and is not: the
+// depth buffer is 16 bits spread over the whole view range, and at four metres
+// that gap is far below what it can tell apart. The two surfaces then fought,
+// and because a quad is two triangles the winner changed across the diagonal
+// -- so every case in the grid appeared to be sheared in half. It reads as a
+// geometry bug and is a depth-precision one.
 #define CASE_NUMBER_OFFSET_Y 0.20f
-#define CASE_NUMBER_OFFSET_Z 0.062f
+#define CASE_NUMBER_OFFSET_Z 0.095f
 
 // How far a pressed button sinks. The dome is about 0.05 tall, so this is
 // most of its travel without burying it in the table.
@@ -474,10 +482,14 @@ static void studio_place_reveal(Studio *pStudio)
         clampf(base[1] - ASSISTANT_DROP, ASSISTANT_FLOOR, 100.0f),
         base[2] + ASSISTANT_FRONT_OFFSET,
     };
-    // Turned towards the case rather than towards the camera: she is working,
-    // and a three-quarter profile is what selling a prop looks like.
+    // Facing the case she is opening. The case is up and to her right, and the
+    // camera is behind her right shoulder, so this is a three-quarter view of
+    // someone working -- which is what selling a prop looks like. The value is
+    // not obvious from the axes: a positive Y rotation turns the model towards
+    // screen left here, so aiming at something on the right is a large
+    // negative angle rather than a small positive one.
     set_instance(pStudio, StudioModel_ShowModel, 0, assistant,
-                 (float[3]){0, 68, 0}, 1.0f);
+                 (float[3]){0, -113, 0}, 1.0f);
     scene_instances_set_visible(&pStudio->placements[StudioModel_ShowModel], 1);
 }
 

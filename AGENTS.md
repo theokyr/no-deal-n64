@@ -287,6 +287,14 @@ have.
   The sharper version of the backwards-window rule, found by the value board:
   with twenty-three cells in two columns the last cell in reading order is in
   the *left* column, and a window anchored there cannot reach the right one.
+- **A decal needs real clearance, not a hair.** The depth buffer is 16 bits
+  spread over the whole near-to-far range, so "just in front of" a surface has
+  to be measured in scene units, not in the fraction of a Blender unit that
+  looks right in the viewport. The case number plate sat four tenths of a unit
+  proud of the case face and z-fought with it; because a quad is two triangles,
+  the winner changed across the diagonal and every case in the grid appeared to
+  be *sheared in half*. It reads as a geometry or a texture bug and is neither.
+  Keep `SCENE_FAR_PLANE` no larger than the set needs, for the same reason.
 - **rdpq cannot see t3d's triangles.** t3d feeds the RDP from the RSP, so rdpq's
   state tracker does not know the RDP is busy and will not insert its usual
   syncs. `scene_begin_2d()` issues `rdpq_sync_pipe()`/`rdpq_sync_tile()` before
