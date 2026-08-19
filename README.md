@@ -55,6 +55,9 @@ export `N64_INST` or pass it inline:
 make N64_INST=/path/to/n64_inst
 ```
 
+Run the test suite with `make test`. It builds the game rules with the host
+compiler and needs no N64 toolchain at all.
+
 The build converts everything in `assets/` into the ROM filesystem
 (PNGs to `.sprite` via `mksprite`, the TTF to `font.font64` via `mkfont`),
 packs it into a DFS image, and links the region-free ROM `no-deal.z64`.

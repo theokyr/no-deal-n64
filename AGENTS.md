@@ -11,6 +11,7 @@ several conventions that are invisible until you break them.
 
 ```bash
 make            # -> no-deal.z64 (region-free)
+make test       # host-side tests for the rules; no N64 toolchain needed
 make clean
 ```
 
@@ -31,16 +32,44 @@ Do not add a build system, package manager, or dependency. The Makefile plus
 
 | Path | Role |
 |---|---|
+| `src/logic/nodeal.c/.h` | **The game rules.** Platform-independent; see below. |
+| `src/ui/money.c/.h` | Formats prize values for display (owns the `$$` escaping). |
+| `src/ui/grid.c/.h` | Screen-space grid layout and cursor movement. |
 | `src/main.c` | Frame loop only. Almost never needs to change. |
 | `src/game.c/.h` | Init, and the top-level dispatch to the active screen. |
 | `src/state/state.c/.h` | `State`: which screen is active + one state pointer per screen. |
-| `src/state/box.c/.h` | The 26 boxes: prizes, trash items, shuffling, grid positions. |
 | `src/screens/screen_*.c/.h` | One screen each: menu, playing, high scores, settings. |
 | `src/screens/views/playing/view_*.c/.h` | Sub-views of the playing screen (grid rendering + cursor input). |
-| `src/rendering.h` | `SCREEN_WIDTH` / `SCREEN_HEIGHT` (320x240). |
+| `src/rendering.h` | Screen and box-sprite dimensions. |
 | `src/fonts.h` | Font id and the `FONT_SIZE_*` aliases. |
+| `tests/test_nodeal.c` | Host tests for `src/logic` and `src/ui`. |
 | `assets/` | Source art (PNG/PSD) and the TTF. Checked in. |
 | `filesystem/` | **Generated** ROM filesystem. Never commit or edit; `make clean` deletes it. |
+
+## The one architectural rule
+
+**`src/logic/` is the game; everything else is how it looks.**
+
+`src/logic/nodeal.h` must never include libdragon, rdpq, or anything else
+platform-specific — that is what lets `make test` build it with the host
+compiler and what keeps the rules testable. If you find yourself wanting a
+sprite, a pixel coordinate, a frame counter, or an rdpq escape code in there,
+it belongs on the presentation side instead. Two concrete precedents:
+
+- Box **positions** are not stored anywhere. `src/ui/grid.c` computes them from
+  a cell index, so the same box lays out differently per phase with no state to
+  keep in sync.
+- Prize **strings** are not stored anywhere. The rules hold `int prizeValue`;
+  `money_format` renders it, doubling the `$` for rdpq.
+
+A consequence worth relying on: **nothing in the rules allocates.** `NoDealGame`
+is a plain value you can copy with `=` or `memcpy`, holds no owned pointers, and
+needs no teardown. Keep it that way — the layer it replaced hand-transferred
+`strdup`'d strings between two arrays and was a double-free waiting to happen.
+
+Actions (`nodeal_open_box`, `nodeal_accept_deal`, ...) validate themselves and
+return `false` when illegal, so a view may call them optimistically instead of
+duplicating the rules to decide whether a button press is allowed.
 
 ## The frame loop
 
@@ -110,7 +139,7 @@ pre-split array and is meaningless afterwards.
 without it inherits whatever style ran last.
 
 **Escape `$` as `$$` in text.** rdpq treats `$` as a font-selection escape, so
-prize strings are built as `"$$%d"` in `format_prize_display_name`. Money
+money goes through `money_format` (`src/ui/money.c`), which doubles it. Prize
 strings printed any other way will eat characters.
 
 **`FONT_SIZE_H1` / `H2` / `BODY` / `DEBUG` are not sizes.** All four alias the
@@ -122,12 +151,10 @@ or registering a second font.
 **Never pass a user string as the format argument.** Use
 `rdpq_text_printf(..., "^00%s", str)`, never `"^00" str`.
 
-**Prize name ownership is mixed.** Trash boxes point at static strings in
-`trashNames`; money boxes hold `strdup`'d strings. This is why
-`screen_playing_destroy` frees the box *array* but not the names, and why
-`prepare_playing_boxes` nulls each name it transfers before freeing the old
-array. Touching box lifetime means reading all of `box.c` and
-`screen_playing_prepare_playing_boxes` together, or you get a double free.
+**A box holds money or a joke item, never both.** `prizeValue > 0` with
+`trashName == NULL` means money; `prizeValue == 0` with `trashName` set means a
+trash box. Every display path has to handle both, and the trash name is a
+pointer into a static table, so it is never freed.
 
 **The input type is the deprecated one.** `struct controller_data` from
 `controller_init` / `controller_scan` / `get_keys_down` threads through every
@@ -156,27 +183,27 @@ alongside it and preserve the README credit if you touch the font.
 
 ## Known hazards
 
-Real defects found by reading the code. Do not "helpfully" paper over them
-mid-task, but do not assume they are intentional either.
+Real defects still in the tree. Do not "helpfully" paper over them mid-task, but
+do not assume they are intentional either.
 
-- **Selection-grid overflow.** `VIEW_SELECTION_NUM_ROWS * NUM_COLS` is 4x7 = 28,
-  but `boxes` holds `NUM_BOXES` = 26. `boxes_recalculate_positions` writes 28
-  entries, overrunning the array by two `Box` structs. Fixing it means either a
-  grid that fits 26 or bounding the loop by `NUM_BOXES`. (The playing grid, 5x5
-  = 25 = `NUM_BOXES_PLAYING`, is exact.)
-- **One prize is unreachable.** `prizes[]` has 22 entries but only 21 boxes get
-  money (26 minus 5 trash), so the last value (`1337`) is never dealt.
-- **`reveal_counter` is a function-local `static`** inside a switch case in
-  `screen_playing_input` — it is process-global state, reset on use.
-- **`Phase_DealAccepted` is handled twice**, in both `change_phase` and `input`,
-  and both copies force `Phase_GameOver` directly.
-- Several `sprintf` targets are sized to the exact maximum (`formattedValue[12]`
-  holds precisely `$$1,000,000`). Widen the buffer before widening the text.
+- **The input API is deprecated.** `struct controller_data` /
+  `controller_init` / `controller_scan` / `get_keys_down` are what the build
+  warns about, and they are the only warnings left. Migrating to `joypad_*` is
+  the obvious next cleanup; it changes every `_input` signature at once.
 - `screen_menu.c` keeps its `ferentinos` sprite in a file-scope global rather
-  than in `ScreenMenuState`, unlike every other screen. New screens should
-  follow `screen_playing` and put sprites in the state struct.
-- The `update_screen_*_state()` functions in `state.c` and several
-  `game_*` prototypes in `game.h` are empty or unimplemented leftovers.
+  than in `ScreenMenuState`, unlike every other screen. New screens should put
+  sprites in the state struct.
+- The `update_screen_*_state()` functions in `state.c` and several `game_*`
+  prototypes in `game.h` are empty or unimplemented leftovers.
+- `ScreenHighScoresState` and `ScreenSettingsState` are empty structs that are
+  still heap-allocated, and both screens are `(Not Implemented)` placeholders.
+
+For the record, these were fixed early in the `v2` branch and are covered by
+tests — if you see them again, something regressed: a heap overflow in the
+selection grid (4x7 = 28 cells written into a 26-box array), an unseeded
+`rand()` that dealt an identical board every boot, an unreachable last prize,
+a reveal timer living in a function-local `static`, and several `sprintf`
+buffers sized to their exact maximum output.
 
 ## Style
 
@@ -197,6 +224,13 @@ prefixes, or personal environment details. Build output (`build/`,
 
 ## Verifying a change
 
-There is no test suite. `make` must complete without new warnings, and the ROM
-should be booted in an emulator (ares, mupen64plus, simple64) or on hardware to
-confirm behaviour. State that you did not run the ROM if you did not.
+1. `make test` — fast, and covers anything you touched in `src/logic` or
+   `src/ui`. Add a case here for every rules change; it is the only check that
+   runs without hardware.
+2. `make` — must complete without *new* warnings (the deprecated-input ones
+   above are expected).
+3. Boot the ROM in an emulator (ares, mupen64plus, simple64) or on hardware for
+   anything presentation-side, since no test covers rendering.
+
+State plainly which of these you actually ran. Do not describe a change as
+verified on the strength of a clean compile.
