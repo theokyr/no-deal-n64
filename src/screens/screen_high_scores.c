@@ -31,16 +31,11 @@ void screen_high_scores_update(ScreenHighScoresState *pScreenState)
 
 void screen_high_scores_draw(ScreenHighScoresState *pScreenState)
 {
-    // Screen is cleared by rdpq_attach_clear in main loop
-    // graphics_fill_screen(disp, 0x00000000);
-    
-    // Text color is handled by font style (set in game_init)
-    // graphics_set_color(0xFFFFFF, 0x00000000);
-    
-    /* Draw placeholder text using RDPQ */
-    rdpq_text_printf(NULL, FONT_SIZE_H2, 100, 100, "^00High Scores");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 70, 140, "^00(Not Implemented)");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 60, 180, "^00Press B to return");
+    (void)pScreenState;
+
+    rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 44, "^00HIGH SCORES");
+    rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^02Not implemented yet");
+    rdpq_text_printf(NULL, FONT_SIZE_SMALL, 20, 226, "^00B  BACK");
 }
 
 void screen_high_scores_input(ScreenHighScoresState *pScreenState, struct controller_data keys)

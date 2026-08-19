@@ -18,6 +18,12 @@ void game_change_screen(Screen pScreen);
 // asks for it here rather than loading its own. NULL if nothing loaded, which
 // every caller has to handle: a missing asset leaves the game playable in 2D.
 Studio *game_studio(void);
+
+// Drives the set for a screen that only wants the menu's camera behind it, and
+// draws it. Resets the dressing, because the studio outlives every screen and
+// would otherwise still be wearing whatever the last game left on it.
+void game_studio_idle_update(void);
+void game_studio_idle_draw(void);
 void game_destroy_current_screen();
 void game_update();
 void game_draw();

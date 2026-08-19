@@ -13,6 +13,7 @@
 // Phase timings, in frames (the game runs at the display refresh rate).
 #define BANKER_OFFER_DELAY_FRAMES 150 // the banker cutaway plays over this
 #define BOX_REVEAL_DELAY_FRAMES 90    // holding on an opened case
+#define FINAL_REVEAL_DELAY_FRAMES 120 // the player's own case, held longer
 
 // How long a button stays visibly held down. Input is polled after drawing, so
 // a press that only lasted while the button was down would never be drawn at
@@ -91,6 +92,8 @@ static void screen_playing_change_view(ScreenPlayingState *pScreenState, Playing
         pScreenState->noDealConfirmNeeded = false;
         break;
     case View_FinalBoxReveal:
+        pScreenState->finalRevealDelay = FINAL_REVEAL_DELAY_FRAMES;
+        break;
     case View_GameOver:
         break;
     }
@@ -108,6 +111,7 @@ ScreenPlayingState *screen_playing_create()
     screen->noDealConfirmNeeded = false;
     screen->boxRevealDelay = 0;
     screen->bankerOfferDelay = 0;
+    screen->finalRevealDelay = 0;
     screen->pressedButton = -1;
     screen->pressedButtonFrames = 0;
 
@@ -218,6 +222,43 @@ static void screen_playing_dress(ScreenPlayingState *pScreenState, Studio *studi
         dressing.revealProgress =
             1.0f - (float)pScreenState->boxRevealDelay / (float)BOX_REVEAL_DELAY_FRAMES;
     }
+    // The end of the game is the same beat in a different place: the case on
+    // the table opens rather than one in the wall, and the host works it
+    // instead of an assistant.
+    else if (pScreenState->view == View_FinalBoxReveal && game->playerBoxIndex >= 0)
+    {
+        const NoDealBox *box = nodeal_player_box(game);
+        dressing.revealCase = STUDIO_PLAYER_CASE_SLOT;
+        dressing.revealPrize = screen_playing_prize_prop(box, game->playerBoxIndex);
+        dressing.revealProgress =
+            1.0f - (float)pScreenState->finalRevealDelay / (float)FINAL_REVEAL_DELAY_FRAMES;
+    }
+    // The results are read over the open case, so it stays open. A player who
+    // took the deal never opened theirs, and it stays shut on the table.
+    else if (pScreenState->view == View_GameOver &&
+             game->outcome == NoDealOutcome_KeptBox && game->playerBoxIndex >= 0)
+    {
+        const NoDealBox *box = nodeal_player_box(game);
+        dressing.revealCase = STUDIO_PLAYER_CASE_SLOT;
+        dressing.revealPrize = screen_playing_prize_prop(box, game->playerBoxIndex);
+        dressing.revealProgress = 1.0f;
+    }
+
+    // The host presents an offer and applauds a result. He is not in shot for
+    // a reveal in the wall, so that beat leaves him alone.
+    switch (pScreenState->view)
+    {
+    case View_BankerOffer:
+        dressing.hostPose = (pScreenState->bankerOfferDelay > 0) ? StudioHostPose_Idle
+                                                                 : StudioHostPose_Present;
+        break;
+    case View_GameOver:
+        dressing.hostPose = StudioHostPose_Clap;
+        break;
+    default:
+        dressing.hostPose = StudioHostPose_Idle;
+        break;
+    }
 
     dressing.pressedButton = pScreenState->pressedButton;
     dressing.phoneRinging = (pScreenState->view == View_BankerOffer) &&
@@ -272,6 +313,9 @@ void screen_playing_update(ScreenPlayingState *pScreenState)
         break;
     case View_BankerOffer:
         if (pScreenState->bankerOfferDelay > 0) pScreenState->bankerOfferDelay--;
+        break;
+    case View_FinalBoxReveal:
+        if (pScreenState->finalRevealDelay > 0) pScreenState->finalRevealDelay--;
         break;
     default:
         break;
@@ -378,24 +422,27 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         const NoDealBox *playerBox = nodeal_player_box(game);
         char value[32];
 
+        // Anton is a 28px display face, so a heading and the line under it need
+        // more than eighteen pixels between them -- at the first attempt the
+        // caption and the figure sat on top of each other.
         rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 40, "^00GAME OVER");
 
         if (game->outcome == NoDealOutcome_DealAccepted)
         {
             money_format(value, sizeof(value), (int)game->acceptedOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 62, "^00You took the deal");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 80, "^03%s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^00You took the deal");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 104, "^03%s", value);
         }
         else if (playerBox && playerBox->trashName)
         {
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 62, "^00Your case held");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 80, "^02%s", playerBox->trashName);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 104, "^00%s", playerBox->trashName);
         }
         else if (playerBox)
         {
             money_format(value, sizeof(value), playerBox->prizeValue);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 62, "^00Your case held");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 80, "^03%s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 72, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 104, "^03%s", value);
         }
         break;
     }
@@ -499,7 +546,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
         break;
 
     case View_FinalBoxReveal:
-        if (keys.c[0].A || keys.c[0].start)
+        if (pScreenState->finalRevealDelay <= 0 || keys.c[0].A || keys.c[0].start)
         {
             screen_playing_change_view(pScreenState, View_GameOver);
         }

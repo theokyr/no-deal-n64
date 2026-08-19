@@ -48,7 +48,8 @@ struct ScreenPlayingState
     int revealedBoxIndex; // box being held on in View_BoxReveal (-1 none)
     bool noDealConfirmNeeded;
     int boxRevealDelay;   // frames left in View_BoxReveal
-    int bankerOfferDelay; // frames of "Banker is thinking..."
+    int bankerOfferDelay; // frames of the banker cutaway
+    int finalRevealDelay; // frames of the player's own case opening
 
     // Which button is shown held down, and for how many more frames. The press
     // has to outlive the input that caused it, because input is polled after

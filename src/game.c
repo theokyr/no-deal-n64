@@ -71,6 +71,27 @@ Studio *game_studio(void)
     return &state->studio;
 }
 
+void game_studio_idle_update(void)
+{
+    Studio *studio = game_studio();
+    if (!studio) return;
+
+    StudioDressing dressing;
+    studio_dressing_default(&dressing);
+    studio_set_dressing(studio, &dressing);
+
+    studio_camera_set(studio, StudioView_Menu);
+    studio_update(studio);
+}
+
+void game_studio_idle_draw(void)
+{
+    scene_frame_begin(RGBA32(12, 14, 34, 0xFF));
+
+    Studio *studio = game_studio();
+    if (studio) studio_draw(studio);
+}
+
 void game_update()
 {
     switch (state->currentScreen)
@@ -82,9 +103,11 @@ void game_update()
         screen_playing_update(state->screenPlayingState);
         break;
     case ScreenHighScores:
+        game_studio_idle_update();
         screen_high_scores_update(state->screenHighScoresState);
         break;
     case ScreenSettings:
+        game_studio_idle_update();
         screen_settings_update(state->screenSettingsState);
         break;
     default:
@@ -105,8 +128,11 @@ void game_draw()
         screen_playing_draw_3d(state->screenPlayingState);
         break;
     default:
-        // Screens with no 3D content still need the frame cleared.
-        scene_frame_begin(RGBA32(0, 0, 0, 0xFF));
+        // The set is behind every screen, not just the two that use it for
+        // anything. It is already loaded and the camera is already placed, so
+        // a menu over an empty black frame would be a choice rather than a
+        // saving.
+        game_studio_idle_draw();
         break;
     }
 

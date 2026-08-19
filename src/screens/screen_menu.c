@@ -44,6 +44,13 @@ void screen_menu_update(ScreenMenuState *pScreenState)
     Studio *studio = game_studio();
     if (!studio) return;
 
+    // Reset the set. The studio outlives every screen, so without this the
+    // menu inherits whatever the last game left it dressed as -- which after a
+    // finished game is a board with no cases on it.
+    StudioDressing dressing;
+    studio_dressing_default(&dressing);
+    studio_set_dressing(studio, &dressing);
+
     // The camera is chosen every frame rather than on the frame it changes, so
     // the studio decides whether that is a cut or a no-op.
     studio_camera_set(studio, pScreenState ? pScreenState->inspectView : StudioView_Menu);

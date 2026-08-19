@@ -325,22 +325,38 @@ static void studio_place_reveal(Studio *pStudio)
     scene_instances_set_visible(&pStudio->placements[StudioModel_CaseReveal], 0);
     scene_instances_set_visible(&pStudio->placements[StudioModel_PopBurst], 0);
 
-    const bool revealing = dressing->revealCase >= 0 &&
-                           dressing->revealCase < STUDIO_CASE_COUNT &&
-                           pStudio->view == StudioView_CaseReveal;
-    if (!revealing) return;
+    // Two places a case can open: in the wall, and on the table at the end.
+    // They share every part of this except where the case is and who is
+    // standing next to it.
+    const bool inGrid = dressing->revealCase >= 0 &&
+                        dressing->revealCase < STUDIO_CASE_COUNT &&
+                        pStudio->view == StudioView_CaseReveal;
+    const bool onTable = dressing->revealCase == STUDIO_PLAYER_CASE_SLOT &&
+                         pStudio->view == StudioView_PlayerCase;
+    if (!inGrid && !onTable) return;
 
     float base[3];
-    case_position(dressing->revealCase, base);
-    base[1] += CASE_HIGHLIGHT_LIFT;
-    base[2] += CASE_HIGHLIGHT_OUT;
+    float facing = 0.0f;
+    if (onTable)
+    {
+        base[0] = playerCasePosition[0];
+        base[1] = playerCasePosition[1];
+        base[2] = playerCasePosition[2];
+        facing = PLAYER_CASE_ROTATION_Y;
+    }
+    else
+    {
+        case_position(dressing->revealCase, base);
+        base[1] += CASE_HIGHLIGHT_LIFT;
+        base[2] += CASE_HIGHLIGHT_OUT;
+    }
 
     // The opening case stands in the slot the static one has just vacated. The
     // grid stops drawing that slot for the length of the beat -- the rules mark
     // the box open the instant it is opened, and this is what fills the hole --
     // so the swap happens on the frame the camera cuts and is invisible.
     // Drawing both would put a closed case in front of the one opening.
-    set_instance(pStudio, StudioModel_CaseReveal, 0, base, (float[3]){0, 0, 0}, 1.0f);
+    set_instance(pStudio, StudioModel_CaseReveal, 0, base, (float[3]){0, facing, 0}, 1.0f);
     scene_instances_set_visible(&pStudio->placements[StudioModel_CaseReveal], 1);
 
     const float progress = clampf(dressing->revealProgress, 0.0f, 1.0f);
@@ -383,6 +399,9 @@ static void studio_place_reveal(Studio *pStudio)
                      REVEAL_BURST_SIZE * (0.25f + grow * 0.75f));
         scene_instances_set_visible(&pStudio->placements[StudioModel_PopBurst], 1);
     }
+
+    // On the table it is the host's moment, and he is already standing there.
+    if (onTable) return;
 
     // One assistant, beside the case, instead of the two standing at the value
     // boards. Both copies share one skeleton, so if both were drawn they would
@@ -444,7 +463,9 @@ static void studio_place_cases(Studio *pStudio)
     // The case the player kept, on the table. It is the same model and the
     // same number decal as any other case; only the matrix differs, which is
     // why it costs one more instance rather than another asset.
-    if (dressing->playerCase >= 0 && dressing->playerCase < STUDIO_CASE_COUNT)
+    const bool playerCaseOpening = dressing->revealCase == STUDIO_PLAYER_CASE_SLOT;
+    if (dressing->playerCase >= 0 && dressing->playerCase < STUDIO_CASE_COUNT &&
+        !playerCaseOpening)
     {
         float position[3] = {playerCasePosition[0], playerCasePosition[1],
                              playerCasePosition[2]};
@@ -648,13 +669,15 @@ static void shot_case_reveal(const Studio *pStudio, StudioShot *out)
 // them. The player's own case is on the left of this frame.
 static void shot_offer_table(const Studio *pStudio, StudioShot *out)
 {
-    out->eye[0] = 3.00f + drift(pStudio, 0.06f, 0.6f);
-    out->eye[1] = 1.32f + drift(pStudio, 0.03f, 2.2f);
-    out->eye[2] = 1.85f;
-    out->target[0] = 2.50f;
-    out->target[1] = 0.92f;
-    out->target[2] = -0.80f;
-    out->fov = 58.0f;
+    // High enough to clear the host's head: he plays Present here, which puts
+    // an arm above it, and a camera at chest height crops both.
+    out->eye[0] = 3.25f + drift(pStudio, 0.06f, 0.6f);
+    out->eye[1] = 1.86f + drift(pStudio, 0.03f, 2.2f);
+    out->eye[2] = 2.70f;
+    out->target[0] = 2.35f;
+    out->target[1] = 0.98f;
+    out->target[2] = -0.75f;
+    out->fov = 52.0f;
 }
 
 // C4 BANKER_CUTAWAY: the one camera with a scripted move rather than a drift.
@@ -680,11 +703,11 @@ static void shot_banker(const Studio *pStudio, StudioShot *out)
 // C5 PLAYER_CASE_HERO: the player's own case on the table, close.
 static void shot_player_case(const Studio *pStudio, StudioShot *out)
 {
-    out->eye[0] = playerCasePosition[0] - 0.10f + drift(pStudio, 0.04f, 1.1f);
-    out->eye[1] = playerCasePosition[1] + 0.46f;
-    out->eye[2] = playerCasePosition[2] + 1.55f;
-    out->target[0] = playerCasePosition[0];
-    out->target[1] = playerCasePosition[1] + 0.15f;
+    out->eye[0] = playerCasePosition[0] - 0.06f + drift(pStudio, 0.04f, 1.1f);
+    out->eye[1] = playerCasePosition[1] + 0.54f;
+    out->eye[2] = playerCasePosition[2] + 1.85f;
+    out->target[0] = playerCasePosition[0] + 0.04f;
+    out->target[1] = playerCasePosition[1] + 0.17f;
     out->target[2] = playerCasePosition[2];
     out->fov = 44.0f;
 }
@@ -821,7 +844,8 @@ static void studio_update_reveal(Studio *pStudio)
 {
     const StudioDressing *dressing = &pStudio->dressing;
     const bool revealing = dressing->revealCase >= 0 &&
-                           pStudio->view == StudioView_CaseReveal;
+                           (pStudio->view == StudioView_CaseReveal ||
+                            pStudio->view == StudioView_PlayerCase);
 
     // Rewound on the frame a different case starts opening, then left to play.
     // The lid is a one-shot that has to be able to happen twenty-five times.
@@ -841,6 +865,19 @@ static void studio_update_reveal(Studio *pStudio)
                     &pStudio->showModelIdle,
                     revealing ? "Reveal" : "Idle", !revealing);
     scene_anim_update(&pStudio->showModelIdle, SCENE_FRAME_SECONDS);
+
+    const char *hostAction = "Idle";
+    switch (dressing->hostPose)
+    {
+    case StudioHostPose_Present: hostAction = "Present"; break;
+    case StudioHostPose_Clap:    hostAction = "Clap"; break;
+    case StudioHostPose_Idle:
+    default:                     hostAction = "Idle"; break;
+    }
+    // Present holds its last pose, so it is played once rather than looped;
+    // the other two are cycles.
+    scene_anim_play(&pStudio->models[StudioModel_Host], &pStudio->hostIdle,
+                    hostAction, dressing->hostPose != StudioHostPose_Present);
 }
 
 void studio_update(Studio *pStudio)

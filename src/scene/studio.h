@@ -82,6 +82,16 @@ typedef enum
     StudioPrize_Count
 } StudioPrize;
 
+// What the host is doing. Three poses, hard-switched: the plan in
+// docs/v2-presentation.md section 7 was a handful per character, and it is the
+// cheapest thing that still reads as a person on a CRT.
+typedef enum
+{
+    StudioHostPose_Idle,
+    StudioHostPose_Present, // an offer is on the table
+    StudioHostPose_Clap     // a result
+} StudioHostPose;
+
 // What the set is dressed to show. This is the whole interface between the
 // rules and the set: the screen fills one in from a NoDealGame every frame, and
 // nothing under src/scene/ includes src/logic/. It is a plain value with no
@@ -112,9 +122,13 @@ typedef struct
     // 0 to 1 and drives the lid, the prize rising out and the flash behind it;
     // the screen owns the clock so that skipping the beat skips the whole
     // choreography rather than leaving half of it on screen.
+    // STUDIO_PLAYER_CASE_SLOT opens the case on the table instead of one in
+    // the grid, which is how the game ends.
     int revealCase; // -1 when nothing is opening
     StudioPrize revealPrize;
     float revealProgress;
+
+    StudioHostPose hostPose;
 } StudioDressing;
 
 // A camera placement. Positions are in metres, the units the .blend files are
