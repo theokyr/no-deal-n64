@@ -165,6 +165,27 @@ void screen_playing_selectable(const ScreenPlayingState *pScreenState, bool *out
 
 // --- Dressing --------------------------------------------------------------
 
+// Which prop comes out of a box. Money picks a stack sized to the amount, so
+// the player reads roughly what they won before the number arrives; a joke
+// prize picks one of the five props, chosen from the box index so that the
+// same box always produces the same object within a game.
+static StudioPrize screen_playing_prize_prop(const NoDealBox *box, int index)
+{
+    if (!box) return StudioPrize_None;
+
+    if (box->trashName)
+    {
+        static const StudioPrize trash[] = {
+            StudioPrize_TrashDuck, StudioPrize_TrashApple, StudioPrize_TrashBanana,
+            StudioPrize_TrashSpoon, StudioPrize_TrashPencil};
+        return trash[(unsigned)index % (sizeof(trash) / sizeof(trash[0]))];
+    }
+
+    if (box->prizeValue < 1000) return StudioPrize_CashSmall;
+    if (box->prizeValue < 100000) return StudioPrize_CashMedium;
+    return StudioPrize_CashLarge;
+}
+
 // Translates the rules into what the set should look like. This is the only
 // place the two meet: src/scene/ knows nothing about NoDealGame, and everything
 // it needs is in this struct.
@@ -182,16 +203,22 @@ static void screen_playing_dress(ScreenPlayingState *pScreenState, Studio *studi
                                     slot != game->playerBoxIndex;
     }
 
-    // Except the one being revealed. The rules mark a box open the instant it
-    // is opened, but the reveal camera is pointed at that exact slot for the
-    // next second and a half -- so it has to still have a case in it, or the
-    // shot is of the hole where the case used to be.
-    if (pScreenState->view == View_BoxReveal && pScreenState->revealedBoxIndex >= 0)
-    {
-        dressing.caseInGrid[pScreenState->revealedBoxIndex] = true;
-    }
 
     dressing.playerCase = game->playerBoxIndex;
+
+    // The reveal beat runs backwards on a frame counter, so progress is what
+    // is left of it inverted. Driving the whole choreography -- lid, prize and
+    // flash -- from one number is what makes skipping the beat coherent:
+    // there is nothing to leave half finished.
+    if (pScreenState->view == View_BoxReveal && pScreenState->revealedBoxIndex >= 0)
+    {
+        const NoDealBox *box = &game->boxes[pScreenState->revealedBoxIndex];
+        dressing.revealCase = pScreenState->revealedBoxIndex;
+        dressing.revealPrize = screen_playing_prize_prop(box, pScreenState->revealedBoxIndex);
+        dressing.revealProgress =
+            1.0f - (float)pScreenState->boxRevealDelay / (float)BOX_REVEAL_DELAY_FRAMES;
+    }
+
     dressing.pressedButton = pScreenState->pressedButton;
     dressing.phoneRinging = (pScreenState->view == View_BankerOffer) &&
                             (pScreenState->bankerOfferDelay > 0);
@@ -304,7 +331,7 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
             char prize[32];
             if (revealed->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 56, "^02%s", revealed->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 56, "^00%s", revealed->trashName);
             }
             else
             {

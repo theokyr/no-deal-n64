@@ -22,6 +22,7 @@ Two constraints shape all of them:
 """
 
 import argparse
+import math
 import os
 
 from PIL import Image, ImageDraw
@@ -107,6 +108,9 @@ def draw_digit(draw, char, x, y, colour):
 
 # The number plate. Dark enough to carry a one-pixel stroke against the light
 # grey of a case, warm enough not to read as a hole in it.
+BURST_INNER = (255, 236, 150, 255)
+BURST_OUTER = (255, 176, 40, 255)
+
 NUMBER_PLATE = (26, 30, 54, 255)
 NUMBER_INK = (255, 214, 92, 255)
 
@@ -143,6 +147,40 @@ def case_numbers():
         else:
             draw_digit(draw, text[0], cx + 1, cy + 1, NUMBER_INK)
             draw_digit(draw, text[1], cx + 7, cy + 1, NUMBER_INK)
+    return image
+
+
+def popburst():
+    """A radial starburst: the flash behind a revealed prize.
+
+    Drawn as spokes from the centre rather than as a filled shape, so that
+    scaling it up in C makes it read as a burst expanding rather than as a
+    blob getting bigger. The alpha is one bit -- there is no blending on the
+    RDP without sorting triangles, which we do not do -- so it is built out of
+    hard edges on purpose.
+    """
+    image = new_image(CLEAR)
+    draw = ImageDraw.Draw(image)
+    centre = 32.0
+    spokes = 16
+    for i in range(spokes):
+        angle = (2.0 * math.pi * i) / spokes
+        # Alternating long and short spokes, which is what stops a sixteen-arm
+        # star from reading as a circle.
+        length = 30.0 if i % 2 == 0 else 19.0
+        width = 4.5 if i % 2 == 0 else 2.5
+        dx, dy = math.cos(angle), math.sin(angle)
+        # A triangle per spoke: wide at the hub, a point at the tip.
+        draw.polygon(
+            [
+                (centre + dx * length, centre + dy * length),
+                (centre - dy * width, centre + dx * width),
+                (centre + dy * width, centre - dx * width),
+            ],
+            fill=BURST_OUTER,
+        )
+    draw.ellipse([centre - 9, centre - 9, centre + 9, centre + 9], fill=BURST_INNER)
+    draw.ellipse([centre - 5, centre - 5, centre + 5, centre + 5], fill=WHITE)
     return image
 
 
@@ -343,6 +381,7 @@ BUILDERS = {
     "bankeroffice": banker_office,
     "case": case,
     "casenums": case_numbers,
+    "popburst": popburst,
     "table": table,
     "phone": phone,
     "button": button,

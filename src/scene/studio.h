@@ -36,7 +36,9 @@ typedef enum
     StudioModel_ValueBoard,
     StudioModel_CaseClosed,
     StudioModel_CaseOpen,
+    StudioModel_CaseReveal,
     StudioModel_CaseNumber,
+    StudioModel_PopBurst,
     StudioModel_Table,
     StudioModel_Phone,
     StudioModel_Button,
@@ -63,6 +65,23 @@ typedef enum
 #define STUDIO_CASE_SLOTS (STUDIO_CASE_COUNT + 1)
 #define STUDIO_PLAYER_CASE_SLOT STUDIO_CASE_COUNT
 
+// What comes out of a case. The rules deal money or a joke item; this is the
+// prop that stands for it, chosen by the screen so that nothing under
+// src/scene/ has to know what a prize value is.
+typedef enum
+{
+    StudioPrize_None,
+    StudioPrize_CashSmall,
+    StudioPrize_CashMedium,
+    StudioPrize_CashLarge,
+    StudioPrize_TrashDuck,
+    StudioPrize_TrashApple,
+    StudioPrize_TrashBanana,
+    StudioPrize_TrashSpoon,
+    StudioPrize_TrashPencil,
+    StudioPrize_Count
+} StudioPrize;
+
 // What the set is dressed to show. This is the whole interface between the
 // rules and the set: the screen fills one in from a NoDealGame every frame, and
 // nothing under src/scene/ includes src/logic/. It is a plain value with no
@@ -88,6 +107,14 @@ typedef struct
 
     // The phone only rings when the banker is actually calling.
     bool phoneRinging;
+
+    // The case being opened, and how far through the beat it is. Progress runs
+    // 0 to 1 and drives the lid, the prize rising out and the flash behind it;
+    // the screen owns the clock so that skipping the beat skips the whole
+    // choreography rather than leaving half of it on screen.
+    int revealCase; // -1 when nothing is opening
+    StudioPrize revealPrize;
+    float revealProgress;
 } StudioDressing;
 
 // A camera placement. Positions are in metres, the units the .blend files are
@@ -118,6 +145,7 @@ typedef struct
     SceneAnim showModelIdle;
     SceneAnim phoneRing;
     SceneAnim bankerIdle;
+    SceneAnim caseOpen;
 
     // --- Camera -------------------------------------------------------------
     StudioView view;
@@ -128,6 +156,10 @@ typedef struct
     StudioShot cutFrom;
     int cutFrame;
 
+    // The shot actually applied this frame, after the blend and the drift.
+    // Billboards need the eye position to turn towards it.
+    StudioShot appliedShot;
+
     // Frames since this view was entered. Views that play a scripted move read
     // it; it is also what makes two visits to the same camera look the same.
     int viewFrames;
@@ -135,6 +167,10 @@ typedef struct
     // Which case StudioView_CaseReveal looks at, and which one is being lifted
     // out of the grid. -1 for none.
     int focusCase;
+
+    // Which case is currently mid-open, so the lid animation is rewound once
+    // per reveal rather than every frame of it.
+    int openingCase;
 
     // Which case number each drawn case matrix belongs to. The grid's matrices
     // are packed so that only cases still in the game are drawn, so the Nth

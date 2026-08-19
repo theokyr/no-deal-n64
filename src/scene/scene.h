@@ -172,6 +172,20 @@ bool scene_anim_play(SceneModel *model, SceneAnim *anim, const char *name, bool 
 void scene_anim_stop(SceneAnim *anim);
 void scene_anim_update(SceneAnim *anim, float deltaSeconds);
 
+// Restarts an animation from the beginning, and marks it playing again.
+//
+// A non-looping clip stops itself at the end, so a one-shot -- a case lid, a
+// gesture -- needs this to be able to happen twice.
+//
+// Note there is deliberately no "seek to a fraction" here, tempting as it is
+// for a beat whose length the game already knows. Setting the time only moves
+// t3d's clock, and making it evaluate the pose means calling t3d_anim_update,
+// which walks the keyframe stream from wherever it was and divides by the gap
+// between the two keyframes it lands between. Jumping near the end of a clip
+// lands on the final keyframe, where that gap is zero, and the CPU takes a
+// floating-point divide-by-zero exception.
+void scene_anim_rewind(SceneAnim *anim);
+
 // Recalculates a rigged model's matrices from its current pose. Call once per
 // frame after updating every animation attached to it, and before drawing.
 void scene_model_pose_update(SceneModel *model);

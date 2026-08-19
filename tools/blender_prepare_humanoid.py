@@ -380,6 +380,24 @@ CLAP_SHUT = {
 }
 
 
+# Opening a case: both hands up and forward at chest height, as if lifting a
+# lid off something in front of you, then held while the case swings open.
+REVEAL_REACH = {
+    "LeftUpperArm": [(Y_AXIS, 40.0), (Z_AXIS, -30.0)],
+    "RightUpperArm": [(Y_AXIS, -40.0), (Z_AXIS, 30.0)],
+    "LeftLowerArm": [(Y_AXIS, 16.0), (Z_AXIS, -46.0)],
+    "RightLowerArm": [(Y_AXIS, -16.0), (Z_AXIS, 46.0)],
+    "Spine": [(X_AXIS, -6.0)],
+}
+REVEAL_LIFT = {
+    "LeftUpperArm": [(Y_AXIS, 20.0), (Z_AXIS, -34.0)],
+    "RightUpperArm": [(Y_AXIS, -20.0), (Z_AXIS, 34.0)],
+    "LeftLowerArm": [(Y_AXIS, 10.0), (Z_AXIS, -30.0)],
+    "RightLowerArm": [(Y_AXIS, -10.0), (Z_AXIS, 30.0)],
+    "Spine": [(X_AXIS, 2.0)],
+}
+
+
 def key_pose(armature, pose, frame):
     for bone_name, steps in pose.items():
         pose_bone = find_bone(armature, bone_name)
@@ -430,8 +448,17 @@ def author_poses(armature):
     for index, frame in enumerate((1, 7, 13, 19, 25)):
         key_pose(armature, CLAP_SHUT if index % 2 else CLAP_OPEN, frame)
 
+    # Reveal: reach for the case, lift, hold. Timed against the lid's own
+    # action so the hands arrive before it moves -- see build_case_reveal in
+    # tools/blender_build_assets.py.
+    new_action(armature, "Reveal")
+    key_pose(armature, ARMS_DOWN, 1)
+    key_pose(armature, REVEAL_REACH, 12)
+    key_pose(armature, REVEAL_LIFT, 24)
+    key_pose(armature, REVEAL_LIFT, 60)
+
     bpy.context.scene.frame_end = 90
-    print("[prepare] authored actions: Idle, Present, Clap")
+    print("[prepare] authored actions: Idle, Present, Clap, Reveal")
 
 
 def purge_orphans():

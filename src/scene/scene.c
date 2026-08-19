@@ -316,6 +316,13 @@ void scene_anim_update(SceneAnim *anim, float deltaSeconds)
     t3d_anim_update(&anim->anim, deltaSeconds);
 }
 
+void scene_anim_rewind(SceneAnim *anim)
+{
+    if (!anim || !anim->valid) return;
+    t3d_anim_set_time(&anim->anim, 0.0f);
+    t3d_anim_set_playing(&anim->anim, true);
+}
+
 void scene_model_pose_update(SceneModel *model)
 {
     if (!model || !model->skinned) return;

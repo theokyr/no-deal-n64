@@ -76,8 +76,13 @@ class Geometry:
             [uv(x, y + h), uv(x + w, y + h), uv(x + w, y), uv(x, y)],
         )
 
-    def box(self, centre, size, rect, skip_bottom=False):
-        """An axis-aligned box, every face sharing the same texture rect."""
+    def box(self, centre, size, rect, skip_bottom=False, skip=()):
+        """An axis-aligned box, every face sharing the same texture rect.
+
+        `skip` names faces to leave out ("top", "bottom", "front", "back",
+        "left", "right"). Faces no camera can see are the cheapest triangles to
+        remove, and an open face is how a container gets an inside.
+        """
         cx, cy, cz = centre
         sx, sy, sz = (s / 2.0 for s in size)
         x0, x1 = cx - sx, cx + sx
@@ -93,6 +98,8 @@ class Geometry:
         }
         for name, points in corners.items():
             if skip_bottom and name == "bottom":
+                continue
+            if name in skip:
                 continue
             self.quad(*points, rect)
         return self
@@ -366,6 +373,74 @@ def build_case_open(textures):
     lid_obj.rotation_euler = (math.radians(-105), 0, 0)
 
 
+def build_case_reveal(textures):
+    """The case that opens, hinged on a lid bone.
+
+    It is a separate model from `case_closed` rather than an animation on it,
+    because a Tiny3D pose lives in the model's skeleton and every copy of a
+    model shares it -- posing a lid on `case_closed` would open all twenty-six
+    at once. So the grid draws the cheap static case, and the one case being
+    opened is drawn as this instead, in the same place.
+
+    The lid hinges at the top front edge and swings up and towards the camera,
+    which is the motion the show uses and the one that does not put the lid
+    between the camera and the inside of the case.
+    """
+    half = CASE_THICKNESS / 2.0
+
+    armature = make_armature("case_reveal_rig", [
+        ("root", (0, 0, 0), (0, 0, 0.1), None),
+        ("lid", (0, -half, CASE_HEIGHT), (0, -half, CASE_HEIGHT + 0.1), "root"),
+    ])
+
+    geometry = Geometry()
+    # The back half is a tray, open at the front so there is an inside to see.
+    geometry.box((0, half / 2, CASE_HEIGHT / 2), (CASE_WIDTH, half, CASE_HEIGHT),
+                 (0, 32, 64, 32), skip=("front", "bottom"))
+    # The front half is the lid, and rides the lid bone.
+    geometry.box((0, -half / 2, CASE_HEIGHT / 2), (CASE_WIDTH, half, CASE_HEIGHT),
+                 (0, 32, 64, 32), skip=("back",))
+    front = -CASE_THICKNESS / 2 - 0.006
+    geometry.quad((-0.075, front, CASE_HEIGHT + 0.005), (0.075, front, CASE_HEIGHT + 0.005),
+                  (0.075, front, CASE_HEIGHT + 0.075), (-0.075, front, CASE_HEIGHT + 0.075),
+                  (0, 24, 64, 16))
+
+    case = make_object("case_reveal", geometry,
+                       make_material("case", textures, texture="case.png"))
+    # Everything in front of the middle of the case is lid, including the
+    # handle plate that stands proud of the top.
+    bind(case, armature, lambda co: "lid" if co.y < -0.001 else "root")
+
+    # Closed is the rest pose, so there is no "Closed" action to play. The lid
+    # snaps off the catch and then swings, rather than easing the whole way --
+    # a lid that opens at a constant rate reads as a hatch, not a latch.
+    make_action(armature, "Open", {
+        "lid": [
+            (1, None, (0, 0, 0), None),
+            (5, None, (-18, 0, 0), None),
+            (20, None, (-100, 0, 0), None),
+            (26, None, (-93, 0, 0), None),
+            (32, None, (-96, 0, 0), None),
+        ]}, 32)
+
+
+def build_popburst(textures):
+    """The flash behind a revealed prize: one quad, spun and scaled from C.
+
+    It is a billboard rather than a particle system because a particle system
+    is a per-frame cost and this is two triangles that only exist for about a
+    second. Unshaded, so it stays the same brightness wherever the set lighting
+    puts it, and cutout so the corners of the quad are not a black square.
+    """
+    geometry = Geometry()
+    geometry.quad((-0.5, 0, -0.5), (0.5, 0, -0.5), (0.5, 0, 0.5), (-0.5, 0, 0.5),
+                  (0, 0, 64, 64))
+    make_object("popburst", geometry,
+                make_material("popburst", textures, texture="popburst.png",
+                              layer=f3d.LAYER_CUTOUT, shaded=False,
+                              cull_back=False, clamp=True))
+
+
 # The atlas cell these UVs are authored on. It is the LAST cell, not the first:
 # the RDP samples a texture at (S - tile origin), so a window can only ever
 # move backwards through an atlas. `SCENE_NUMBER_ANCHOR_*` in src/scene/scene.h
@@ -571,6 +646,8 @@ BUILDERS = {
     "valueboard": build_valueboard,
     "case_closed": build_case_closed,
     "case_open": build_case_open,
+    "case_reveal": build_case_reveal,
+    "popburst": build_popburst,
     "casenumber": build_casenumber,
     "table": build_table,
     "phone": build_phone,

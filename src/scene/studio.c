@@ -85,9 +85,9 @@ static const StudioPlacement placements[] = {
 
     // Two show models beside the grid. One mesh, one texture, two matrices.
     {StudioModel_ShowModel, {-4.0f, 0.0f, -2.1f}, {0, 28, 0}, 1.0f,
-     V(Menu) | V(WideGrid) | V(CaseReveal)},
+     V(Menu) | V(WideGrid)},
     {StudioModel_ShowModel, {4.0f, 0.0f, -2.1f}, {0, -28, 0}, 1.0f,
-     V(Menu) | V(WideGrid) | V(CaseReveal)},
+     V(Menu) | V(WideGrid)},
 
     // The banker's window, cut into the left wall: the office backdrop sits
     // just inside the wall and the silhouette just in front of it, so the
@@ -113,6 +113,19 @@ static const StudioPlacement placements[] = {
 
 static const int caseRowLengths[] = {7, 7, 7, 5};
 
+// Case N is where a player looking for case N expects it: numbering runs left
+// to right along the top row and down, exactly as the cursor's own 4x7 grid in
+// src/ui/grid.c indexes it.
+//
+// Two things here have to agree with that grid or the D-pad goes somewhere
+// other than where it points. The rows count *down* from the top, because grid
+// row 0 is the top row and a row index is a y offset upwards. And every row is
+// laid out on the same column pitch rather than being centred, so the short
+// last row sits under the columns it shares indices with -- centring it looks
+// tidier and puts case 22 visually under column 2 while the cursor treats it
+// as column 0.
+#define CASE_ROW_COUNT ((int)(sizeof(caseRowLengths) / sizeof(caseRowLengths[0])))
+
 static void case_position(int index, float outPosition[3])
 {
     int row = 0;
@@ -123,9 +136,9 @@ static void case_position(int index, float outPosition[3])
         ++row;
     }
 
-    float rowWidth = (caseRowLengths[row] - 1) * CASE_SPACING_X;
-    outPosition[0] = column * CASE_SPACING_X - rowWidth * 0.5f;
-    outPosition[1] = CASE_BASE_Y + row * CASE_SPACING_Y;
+    const float gridWidth = (CASE_COLUMNS - 1) * CASE_SPACING_X;
+    outPosition[0] = column * CASE_SPACING_X - gridWidth * 0.5f;
+    outPosition[1] = CASE_BASE_Y + (CASE_ROW_COUNT - 1 - row) * CASE_SPACING_Y;
     outPosition[2] = CASE_Z;
 }
 
@@ -154,7 +167,9 @@ static const char *const modelPaths[StudioModel_Count] = {
     [StudioModel_ValueBoard] = "rom:/valueboard.t3dm",
     [StudioModel_CaseClosed] = "rom:/case_closed.t3dm",
     [StudioModel_CaseOpen] = "rom:/case_open.t3dm",
+    [StudioModel_CaseReveal] = "rom:/case_reveal.t3dm",
     [StudioModel_CaseNumber] = "rom:/casenumber.t3dm",
+    [StudioModel_PopBurst] = "rom:/popburst.t3dm",
     [StudioModel_Table] = "rom:/table.t3dm",
     [StudioModel_Phone] = "rom:/phone.t3dm",
     [StudioModel_Button] = "rom:/button.t3dm",
@@ -172,9 +187,80 @@ static const char *const modelPaths[StudioModel_Count] = {
     [StudioModel_TrashPencil] = "rom:/trash_pencil.t3dm",
 };
 
+// Which model stands in for each prize, and how big it is inside a case. The
+// cash stacks are authored at the size they are on the table, which is wider
+// than a case, so a prize in a case is scaled down to fit through the lid.
+typedef struct
+{
+    StudioModelId model;
+    float scale;
+} StudioPrizeProp;
+
+static const StudioPrizeProp prizeProps[StudioPrize_Count] = {
+    [StudioPrize_None] = {StudioModel_Count, 0.0f},
+    [StudioPrize_CashSmall] = {StudioModel_CashSmall, 0.85f},
+    [StudioPrize_CashMedium] = {StudioModel_CashMedium, 0.55f},
+    [StudioPrize_CashLarge] = {StudioModel_CashLarge, 0.40f},
+    [StudioPrize_TrashDuck] = {StudioModel_TrashDuck, 0.80f},
+    [StudioPrize_TrashApple] = {StudioModel_TrashApple, 0.80f},
+    [StudioPrize_TrashBanana] = {StudioModel_TrashBanana, 0.80f},
+    [StudioPrize_TrashSpoon] = {StudioModel_TrashSpoon, 0.80f},
+    [StudioPrize_TrashPencil] = {StudioModel_TrashPencil, 0.80f},
+};
+
+// The reveal, in fractions of the beat. The lid is already swinging when the
+// prize starts to rise, and the flash lands on the frame the prize clears the
+// case rather than at the start -- the bang goes with the thing appearing, not
+// with the lid moving.
+#define REVEAL_RISE_START 0.30f
+#define REVEAL_RISE_END 0.62f
+#define REVEAL_BURST_START 0.34f
+#define REVEAL_BURST_GROW 0.22f
+#define REVEAL_BURST_END 0.88f
+
+// The prize ends up clear above the open case rather than sitting in it: a
+// prop the size of a fist inside a case the size of a hand is unreadable at
+// this distance, and the lid needs somewhere to be seen.
+// A case is 0.34 tall and the rows are 0.46 apart, so the prize has only
+// about a tenth of a unit of clear air above the case before it is standing in
+// the row above and looks like it came out of the wrong one.
+#define REVEAL_PRIZE_BASE 0.11f
+#define REVEAL_PRIZE_HEIGHT 0.23f
+// Deliberately not much bigger than the case. A flash that fills the frame
+// hides the thing it is meant to be drawing attention to, which is what the
+// first version of it did.
+#define REVEAL_BURST_SIZE 0.46f
+
+// How far the assistant stands from the case she is opening, and how far below
+// it she is. The cases are a wall two and a half metres tall and nobody can
+// reach the top row, so she is placed relative to the case rather than on the
+// floor: her chest arrives at whichever case is being opened. The reveal
+// camera is tight enough that her feet are never in shot, which is the only
+// reason this is allowed to be a lie.
+#define ASSISTANT_SIDE_OFFSET (-0.80f)
+#define ASSISTANT_DROP 1.10f
+#define ASSISTANT_FRONT_OFFSET 0.34f
+#define ASSISTANT_FLOOR (-0.40f)
+
+static float clampf(float value, float low, float high)
+{
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
+
+// 0 before `from`, 1 after `to`, smoothly in between.
+static float ramp(float value, float from, float to)
+{
+    if (to <= from) return (value >= to) ? 1.0f : 0.0f;
+    float t = clampf((value - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 // --- Placement ------------------------------------------------------------
 
 static void studio_place_cases(Studio *pStudio);
+static void studio_place_reveal(Studio *pStudio);
 
 static void set_instance(Studio *pStudio, StudioModelId model, int index,
                          const float positionMetres[3],
@@ -226,6 +312,91 @@ static void studio_place_everything(Studio *pStudio)
     }
 
     studio_place_cases(pStudio);
+    studio_place_reveal(pStudio);
+}
+
+// The case being opened, the prize coming out of it, the flash behind that,
+// and the assistant working it. All four are one instance each and only exist
+// during the reveal beat, so everything here starts by hiding them.
+static void studio_place_reveal(Studio *pStudio)
+{
+    const StudioDressing *dressing = &pStudio->dressing;
+
+    scene_instances_set_visible(&pStudio->placements[StudioModel_CaseReveal], 0);
+    scene_instances_set_visible(&pStudio->placements[StudioModel_PopBurst], 0);
+
+    const bool revealing = dressing->revealCase >= 0 &&
+                           dressing->revealCase < STUDIO_CASE_COUNT &&
+                           pStudio->view == StudioView_CaseReveal;
+    if (!revealing) return;
+
+    float base[3];
+    case_position(dressing->revealCase, base);
+    base[1] += CASE_HIGHLIGHT_LIFT;
+    base[2] += CASE_HIGHLIGHT_OUT;
+
+    // The opening case stands in the slot the static one has just vacated. The
+    // grid stops drawing that slot for the length of the beat -- the rules mark
+    // the box open the instant it is opened, and this is what fills the hole --
+    // so the swap happens on the frame the camera cuts and is invisible.
+    // Drawing both would put a closed case in front of the one opening.
+    set_instance(pStudio, StudioModel_CaseReveal, 0, base, (float[3]){0, 0, 0}, 1.0f);
+    scene_instances_set_visible(&pStudio->placements[StudioModel_CaseReveal], 1);
+
+    const float progress = clampf(dressing->revealProgress, 0.0f, 1.0f);
+
+    // The prize rises out of the case and stays up.
+    const StudioPrizeProp *prop = &prizeProps[dressing->revealPrize];
+    if (dressing->revealPrize != StudioPrize_None && prop->model < StudioModel_Count)
+    {
+        const float rise = ramp(progress, REVEAL_RISE_START, REVEAL_RISE_END);
+        const float position[3] = {
+            base[0],
+            base[1] + REVEAL_PRIZE_BASE + rise * REVEAL_PRIZE_HEIGHT,
+            base[2] + 0.17f,
+        };
+        set_instance(pStudio, prop->model, 0, position, (float[3]){0, 0, 0}, prop->scale);
+        scene_instances_set_visible(&pStudio->placements[prop->model], 1);
+    }
+
+    // The flash, behind the prize and turned to face the camera. It grows
+    // quickly, holds, and is gone before the beat ends -- there is no alpha
+    // blending on the RDP without sorting triangles, so it cannot fade.
+    if (progress > REVEAL_BURST_START && progress < REVEAL_BURST_END)
+    {
+        const float grow = ramp(progress, REVEAL_BURST_START,
+                                REVEAL_BURST_START + REVEAL_BURST_GROW);
+        const float position[3] = {
+            base[0],
+            base[1] + REVEAL_PRIZE_BASE + REVEAL_PRIZE_HEIGHT + 0.02f,
+            base[2] + 0.06f,
+        };
+
+        // Yaw towards the eye. Our cameras are near enough level that turning
+        // about Y alone is indistinguishable from a full billboard, and it
+        // keeps the quad standing upright.
+        const float yaw = atan2f(pStudio->appliedShot.eye[0] - position[0],
+                                 pStudio->appliedShot.eye[2] - position[2]);
+        const float rotation[3] = {0.0f, yaw * 180.0f / (float)M_PI, 0.0f};
+
+        set_instance(pStudio, StudioModel_PopBurst, 0, position, rotation,
+                     REVEAL_BURST_SIZE * (0.25f + grow * 0.75f));
+        scene_instances_set_visible(&pStudio->placements[StudioModel_PopBurst], 1);
+    }
+
+    // One assistant, beside the case, instead of the two standing at the value
+    // boards. Both copies share one skeleton, so if both were drawn they would
+    // both play the reveal -- one of them at nothing.
+    const float assistant[3] = {
+        base[0] + ASSISTANT_SIDE_OFFSET,
+        clampf(base[1] - ASSISTANT_DROP, ASSISTANT_FLOOR, 100.0f),
+        base[2] + ASSISTANT_FRONT_OFFSET,
+    };
+    // Turned towards the case rather than towards the camera: she is working,
+    // and a three-quarter profile is what selling a prop looks like.
+    set_instance(pStudio, StudioModel_ShowModel, 0, assistant,
+                 (float[3]){0, 68, 0}, 1.0f);
+    scene_instances_set_visible(&pStudio->placements[StudioModel_ShowModel], 1);
 }
 
 // The case grid. Every case that is still in the game is written into the
@@ -302,6 +473,13 @@ static int placement_count_for(StudioModelId model)
         return STUDIO_CASE_SLOTS;
     }
 
+    // The reveal props are placed by studio_place_reveal rather than by a row
+    // in the table, because where they go depends on which case is opening.
+    if (model == StudioModel_CaseReveal || model == StudioModel_PopBurst)
+    {
+        return 1;
+    }
+
     int count = 0;
     for (int i = 0; i < PLACEMENT_COUNT; ++i)
     {
@@ -316,6 +494,7 @@ bool studio_init(Studio *pStudio)
     memset(pStudio, 0, sizeof(*pStudio));
 
     pStudio->focusCase = -1;
+    pStudio->openingCase = -1;
     studio_dressing_default(&pStudio->dressing);
 
     int loaded = 0;
@@ -360,6 +539,12 @@ bool studio_init(Studio *pStudio)
                      &pStudio->phoneRing, "Ring", true);
     scene_anim_start(&pStudio->models[StudioModel_Banker],
                      &pStudio->bankerIdle, "Idle", true);
+    // Looping, but never advanced by the clock: the lid is scrubbed to wherever
+    // the reveal beat has got to, in studio_update. It has to be marked looping
+    // even so, because t3d stops a non-looping animation the moment it reaches
+    // its end and then nothing writes the pose again.
+    scene_anim_start(&pStudio->models[StudioModel_CaseReveal],
+                     &pStudio->caseOpen, "Open", true);
 
     // The camera starts where it is, not somewhere else: without this the
     // first frame blends in from an all-zero shot inside the floor.
@@ -378,6 +563,7 @@ void studio_free(Studio *pStudio)
     scene_anim_stop(&pStudio->showModelIdle);
     scene_anim_stop(&pStudio->phoneRing);
     scene_anim_stop(&pStudio->bankerIdle);
+    scene_anim_stop(&pStudio->caseOpen);
 
     for (int i = 0; i < StudioModel_Count; ++i)
     {
@@ -446,13 +632,16 @@ static void shot_case_reveal(const Studio *pStudio, StudioShot *out)
         case_position(pStudio->focusCase, position);
     }
 
-    out->eye[0] = position[0] + 0.46f + drift(pStudio, 0.04f, 0.0f);
-    out->eye[1] = position[1] + 0.60f;
-    out->eye[2] = position[2] + 3.20f;
-    out->target[0] = position[0];
-    out->target[1] = position[1] + 0.13f;
+    // A two-shot: the assistant stands to the left of the case, so the frame
+    // has to hold a person and a briefcase at once. Framed on the gap between
+    // them rather than on either.
+    out->eye[0] = position[0] + 0.80f + drift(pStudio, 0.04f, 0.0f);
+    out->eye[1] = position[1] + 0.56f;
+    out->eye[2] = position[2] + 4.10f;
+    out->target[0] = position[0] - 0.24f;
+    out->target[1] = position[1] + 0.04f;
     out->target[2] = position[2];
-    out->fov = 42.0f;
+    out->fov = 40.0f;
 }
 
 // C3 OFFER_TABLE: the table, the phone, the two buttons and the host behind
@@ -539,6 +728,8 @@ void studio_dressing_default(StudioDressing *out)
     out->highlightedCase = -1;
     out->playerCase = -1;
     out->pressedButton = -1;
+    out->revealCase = -1;
+    out->revealPrize = StudioPrize_None;
 }
 
 void studio_set_dressing(Studio *pStudio, const StudioDressing *dressing)
@@ -612,12 +803,45 @@ static void studio_apply_camera(Studio *pStudio)
         shot.fov = pStudio->cutFrom.fov + (live.fov - pStudio->cutFrom.fov) * t;
     }
 
+    pStudio->appliedShot = shot;
+
     fm_vec3_t eye = {{M(shot.eye[0]), M(shot.eye[1]), M(shot.eye[2])}};
     fm_vec3_t target = {{M(shot.target[0]), M(shot.target[1]), M(shot.target[2])}};
     scene_camera_look_at(&eye, &target, shot.fov);
 }
 
 // --- Update ---------------------------------------------------------------
+
+// The lid and the two characters, for whatever is happening this frame.
+//
+// The lid is scrubbed rather than played: it is exactly as far open as the
+// beat is far through, so a player who skips the reveal skips the lid with it
+// instead of catching it half open on the way back to the board.
+static void studio_update_reveal(Studio *pStudio)
+{
+    const StudioDressing *dressing = &pStudio->dressing;
+    const bool revealing = dressing->revealCase >= 0 &&
+                           pStudio->view == StudioView_CaseReveal;
+
+    // Rewound on the frame a different case starts opening, then left to play.
+    // The lid is a one-shot that has to be able to happen twenty-five times.
+    const int opening = revealing ? dressing->revealCase : -1;
+    if (opening != pStudio->openingCase)
+    {
+        pStudio->openingCase = opening;
+        if (opening >= 0)
+        {
+            scene_anim_rewind(&pStudio->caseOpen);
+            scene_anim_rewind(&pStudio->showModelIdle);
+        }
+    }
+    if (revealing) scene_anim_update(&pStudio->caseOpen, SCENE_FRAME_SECONDS);
+
+    scene_anim_play(&pStudio->models[StudioModel_ShowModel],
+                    &pStudio->showModelIdle,
+                    revealing ? "Reveal" : "Idle", !revealing);
+    scene_anim_update(&pStudio->showModelIdle, SCENE_FRAME_SECONDS);
+}
 
 void studio_update(Studio *pStudio)
 {
@@ -630,7 +854,6 @@ void studio_update(Studio *pStudio)
     ++pStudio->viewFrames;
 
     scene_anim_update(&pStudio->hostIdle, SCENE_FRAME_SECONDS);
-    scene_anim_update(&pStudio->showModelIdle, SCENE_FRAME_SECONDS);
     scene_anim_update(&pStudio->bankerIdle, SCENE_FRAME_SECONDS);
 
     // The handset only bobs while the banker is on the line. Left running it
@@ -640,12 +863,15 @@ void studio_update(Studio *pStudio)
         scene_anim_update(&pStudio->phoneRing, SCENE_FRAME_SECONDS);
     }
 
+    studio_update_reveal(pStudio);
+
     // One pose recalculation per rigged model, after every animation that
     // touches it has run.
     scene_model_pose_update(&pStudio->models[StudioModel_Host]);
     scene_model_pose_update(&pStudio->models[StudioModel_ShowModel]);
     scene_model_pose_update(&pStudio->models[StudioModel_Phone]);
     scene_model_pose_update(&pStudio->models[StudioModel_Banker]);
+    scene_model_pose_update(&pStudio->models[StudioModel_CaseReveal]);
 
     // The camera is placed here rather than at draw time because t3d advances
     // its buffered viewport slot inside t3d_viewport_attach: a camera set after
@@ -694,6 +920,7 @@ void studio_draw(Studio *pStudio)
     draw_model(pStudio, StudioModel_BankerOffice);
 
     draw_model(pStudio, StudioModel_CaseClosed);
+    draw_model(pStudio, StudioModel_CaseReveal);
     scene_model_draw_all_custom(&pStudio->models[StudioModel_CaseNumber],
                                 &pStudio->placements[StudioModel_CaseNumber],
                                 select_case_number, pStudio);
@@ -717,4 +944,9 @@ void studio_draw(Studio *pStudio)
     draw_model(pStudio, StudioModel_Host);
     draw_model(pStudio, StudioModel_ShowModel);
     draw_model(pStudio, StudioModel_Banker);
+
+    // Last, because it is the only cutout that overlaps other geometry: with
+    // no depth sorting on the RDP, drawing it after everything it stands in
+    // front of is what keeps its transparent corners transparent.
+    draw_model(pStudio, StudioModel_PopBurst);
 }
