@@ -232,6 +232,7 @@ SONG_DIRS := $(wildcard $(MUSIC_DIR)/*/)
 songs:
 	@for dir in $(SONG_DIRS); do \
 		name=$$(basename $$dir); \
+		if ! ls $$dir/*.mid >/dev/null 2>&1; then continue; fi; \
 		if [ ! -f "$$dir/bpm.txt" ]; then \
 			echo "$$dir has no bpm.txt; a merged MIDI without a tempo plays at the wrong speed"; \
 			exit 1; \
