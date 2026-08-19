@@ -32,6 +32,13 @@ inside its container) and otherwise probes `~/.local/n64_inst`, `~/n64_inst`,
 Do not add a build system, package manager, or dependency. The Makefile plus
 `n64.mk` is the whole story.
 
+**Dependency files are found recursively, and must stay that way.** Objects mirror
+the source tree, so `src/screens/screen_menu.c` writes its `.d` to
+`build/screens/screen_menu.d`. A non-recursive `$(wildcard $(BUILD_DIR)/*.d)` misses
+every source below the top level, so editing a shared header rebuilds `src/game.c`
+and nothing else — and the ROM then runs, silently, with stale objects compiled
+against the old header.
+
 ## Layout
 
 | Path | Role |
@@ -393,3 +400,18 @@ the drift this line exists to stop, not a precedent. Build output (`build/`,
 
 State plainly which of these you actually ran. Do not describe a change as
 verified on the strength of a clean compile.
+
+Two things about looking at frames, both of which have sent someone after the
+wrong bug here:
+
+- **Crop with nearest-neighbour** — `magick -sample`, never `-scale`. Smooth
+  interpolation smears hard pixel edges, and z-fighting then looks exactly like
+  affine texture warping.
+- **A wrong-looking animation is usually not a wrong animation.** Prove the clip,
+  the export and the runtime separately before retuning any of them: render the
+  action headless from the `.blend`, dump the `.glb` animation channels as
+  angle+axis, and `debugf` the bone quaternion out of the running ROM. All three
+  were correct for the case lid; what was wrong was where the motion pointed
+  relative to the camera. `n64emu.py` captures land about 180 ms apart, so to
+  inspect motion, slow the game's own beat in a throwaway build rather than
+  trying to sample faster.
