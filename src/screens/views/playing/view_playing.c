@@ -1,5 +1,6 @@
 #include "view_playing.h"
 #include "../../../audio/sound.h"
+#include "../../../perf.h"
 #include <rdpq.h>
 #include "../../../fonts.h"
 #include "../../../rendering.h"
@@ -10,7 +11,10 @@ void view_playing_draw(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
 
-    rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00OPEN A CASE");
+    if (perf_part_enabled(PerfPart_Heading))
+    {
+        rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00OPEN A CASE");
+    }
 
     view_boxes_draw_cursor(pScreenState);
 }
@@ -18,6 +22,7 @@ void view_playing_draw(ScreenPlayingState *pScreenState)
 void view_playing_draw_status(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
+    if (!perf_part_enabled(PerfPart_Status)) return;
 
     const NoDealGame *game = &pScreenState->game;
 
@@ -91,6 +96,8 @@ static int board_row_height(void)
 // unreadable in exactly the places it matters.
 static void ui_slab(int x0, int y0, int x1, int y1)
 {
+    if (!perf_part_enabled(PerfPart_Slabs)) return;
+
     rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
     rdpq_fill_rectangle(x0, y0, x1, y1);
 
@@ -236,6 +243,8 @@ void view_playing_draw_caption(ScreenPlayingState *pScreenState)
 
     ui_slab(0, screen_bottom_y(CAPTION_HEIGHT), SCREEN_WIDTH - 1,
             screen_bottom_y(1));
+
+    if (!perf_part_enabled(PerfPart_Caption)) return;
 
     // The one line that is not a constant string: how many are left this round.
     if (line == NULL)

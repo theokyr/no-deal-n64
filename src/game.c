@@ -209,6 +209,29 @@ void game_draw()
             break;
         }
     }
+    else
+    {
+        // One primitive in the corner, so that switching the HUD off does not
+        // also switch off the cost of entering 2D -- and a choice of which
+        // primitive, because those turn out to be different questions. See
+        // perf_hud_probe.
+        switch (perf_hud_probe())
+        {
+        case PerfProbe_Glyph:
+            rdpq_text_printf(NULL, FONT_SIZE_SMALL, 2, screen_bottom_y(2), "^02.");
+            break;
+        case PerfProbe_Rect:
+            rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
+            rdpq_fill_rectangle(0, screen_bottom_y(3), 2, screen_bottom_y(1));
+            rdpq_set_mode_standard();
+            rdpq_mode_zbuf(false, false);
+            rdpq_mode_alphacompare(1);
+            break;
+        case PerfProbe_None:
+        default:
+            break;
+        }
+    }
 
     if (debug)
     {

@@ -47,8 +47,12 @@ typedef enum
     PerfPart_People,  // host, show models, banker
     PerfPart_Reveal,  // the opening case, its prize and the flash
     PerfPart_Anim,    // animation clocks and skeleton poses
-    PerfPart_Hud,     // the 2D pass
-    PerfPart_Aa,      // the RDP's coverage antialiasing
+    PerfPart_Hud,      // the whole 2D pass
+    PerfPart_Slabs,    // the filled panels the 2D text is read against
+    PerfPart_Caption,  // the lower third's two lines
+    PerfPart_Status,   // the two small corner lines, in the third font
+    PerfPart_Heading,  // the Anton display face, which is outlined and large
+    PerfPart_Aa,       // the RDP's coverage antialiasing
     PerfPart_Count
 } PerfPart;
 
@@ -107,6 +111,26 @@ bool perf_sweep_running(void);
 const char *perf_sweep_label(void);
 // Advances the sweep. Called once a frame from the frame loop.
 void perf_sweep_update(void);
+
+// What the frame draws in 2D when the HUD is switched off.
+//
+// A console said the thing this exists to find out: with one throwaway glyph
+// still drawn, the whole HUD costs 1.0 ms; with not one 2D primitive in the
+// frame, 4.55 ms. So *entering* 2D costs three and a half milliseconds, and
+// the RDP's busy counter goes DOWN by 2.8 ms when that glyph appears -- the
+// unit is stalling, not working.
+//
+// These are the probes that bisect it. A filled rectangle enters 2D without
+// touching a font; a glyph goes through rdpq_font, which replays a recorded
+// block that uploads an atlas and ends in a sync.
+typedef enum
+{
+    PerfProbe_None = 0, // not one 2D primitive all frame
+    PerfProbe_Rect,     // one 2x2 rectangle
+    PerfProbe_Glyph     // one character, through the font path
+} PerfProbe;
+
+PerfProbe perf_hud_probe(void);
 
 // --- The overlay ----------------------------------------------------------
 //

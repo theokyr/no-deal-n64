@@ -56,6 +56,7 @@ typedef struct
     PerfReport report;
 
     uint32_t partsOff; // bitmask of PerfPart currently switched off
+    PerfProbe hudProbe; // what to draw with the HUD off
     int cursor;        // which row the overlay's cursor is on
 } Perf;
 
@@ -77,9 +78,15 @@ static uint32_t dpc_to_us(uint32_t ticks, int frames)
                       (DPC_TICKS_PER_US_DEN * (uint64_t)frames));
 }
 
+PerfProbe perf_hud_probe(void)
+{
+    return perf.hudProbe;
+}
+
 void perf_init(void)
 {
     memset(&perf, 0, sizeof(perf));
+    perf.hudProbe = PerfProbe_Glyph;
     perf.lastBusy = *DPC_BUSY & DPC_COUNTER_MASK;
     perf.lastPipe = *DPC_PIPE_BUSY & DPC_COUNTER_MASK;
     perf.lastTmem = *DPC_TMEM_BUSY & DPC_COUNTER_MASK;
@@ -180,6 +187,10 @@ static const char *const partNames[PerfPart_Count] = {
     [PerfPart_Reveal] = "reveal",
     [PerfPart_Anim] = "anim",
     [PerfPart_Hud] = "hud",
+    [PerfPart_Slabs] = "slabs",
+    [PerfPart_Caption] = "caption",
+    [PerfPart_Status] = "status",
+    [PerfPart_Heading] = "heading",
     [PerfPart_Aa] = "rdp aa",
 };
 
@@ -231,7 +242,9 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_WIDE (PerfPart_Count + 0)   // 16:9 anamorphic, same raster
 #define SWEEP_STEP_BOX (PerfPart_Count + 1)    // 16:9 letterbox, 320x180
 #define SWEEP_STEP_AA_ON (PerfPart_Count + 2)  // what smoothing would cost
-#define SWEEP_STEP_COUNT (PerfPart_Count + 3)
+#define SWEEP_STEP_NO_2D (PerfPart_Count + 3)   // not one 2D primitive all frame
+#define SWEEP_STEP_2D_RECT (PerfPart_Count + 4) // one rectangle, no font
+#define SWEEP_STEP_COUNT (PerfPart_Count + 5)
 
 typedef struct
 {
@@ -254,6 +267,7 @@ static void sweep_apply(void)
     perf_parts_all(true);
     video_set_aspect(VideoAspect_4x3);
     scene_set_antialias(false);
+    perf.hudProbe = PerfProbe_Glyph;
 
     if (sweep.step < 0)
     {
@@ -268,6 +282,18 @@ static void sweep_apply(void)
     {
         video_set_aspect(VideoAspect_16x9Box);
         snprintf(sweep.label, sizeof(sweep.label), "16:9 box");
+    }
+    else if (sweep.step == SWEEP_STEP_NO_2D)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_None;
+        snprintf(sweep.label, sizeof(sweep.label), "no 2d at all");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_RECT)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_Rect;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: rect only");
     }
     else if (sweep.step == SWEEP_STEP_AA_ON)
     {
@@ -312,6 +338,7 @@ void perf_sweep_stop(void)
     perf_parts_all(true);
     video_set_aspect(VideoAspect_4x3);
     scene_set_antialias(false);
+    perf.hudProbe = PerfProbe_Glyph;
 }
 
 bool perf_sweep_running(void)
