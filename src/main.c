@@ -33,6 +33,7 @@ static void report_frame_rate(void)
         debugf("perf: %lu us/frame (%lu.%02lu fps) camera %d\n", microseconds,
                1000000u / microseconds, (100000000u / microseconds) % 100,
                studio ? (int)studio->view : -1);
+        game_note_frame_time(microseconds);
     }
     lastTicks = now;
     frames = 0;
@@ -52,7 +53,10 @@ int main(void)
     // number this game has is an emulated one, and the per-camera frame times
     // and the sound layer's own report are exactly what hardware is being asked
     // about. Harmless where there is no cart to talk to.
-    debug_init_usblog();
+    // Reported rather than assumed: if the cart is not listening, everything
+    // this ROM says about itself goes nowhere, and the overlay is the only
+    // thing that will tell you so.
+    game_note_usblog(debug_init_usblog());
 
     game_init();
 

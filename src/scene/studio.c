@@ -100,9 +100,22 @@ static const StudioPlacement placements[] = {
     // The banker's window, cut into the left wall: the office backdrop sits
     // just inside the wall and the silhouette just in front of it, so the
     // cutaway is a camera move rather than a scene change.
-    {StudioModel_BankerOffice, {-5.90f, 0.35f, -1.6f}, {0, 90, 0}, 0.62f,
+    //
+    // "Just inside" was a tenth of a Blender unit, which is six scene units,
+    // and on real hardware the backdrop fought the audience painted on the wall
+    // behind it. Under emulation it does not -- the depth precision of an
+    // emulated RDP is kinder than the real one's, whose sixteen bits are not
+    // spread evenly across the range -- so this is a hardware-only defect and
+    // it is the second of its kind here, after the case number plate. The rule
+    // AGENTS.md draws from that one holds: clearance is measured in scene units,
+    // and it wants to be tens of them, not a fraction of a Blender unit that
+    // looks right in the viewport.
+    //
+    // A quarter of a unit further into the room is two or three pixels at this
+    // distance and changes no framing.
+    {StudioModel_BankerOffice, {-5.65f, 0.35f, -1.6f}, {0, 90, 0}, 0.62f,
      V(Menu) | V(WideGrid) | V(Banker)},
-    {StudioModel_Banker, {-5.55f, 0.55f, -1.6f}, {0, 90, 0}, 0.72f,
+    {StudioModel_Banker, {-5.30f, 0.55f, -1.6f}, {0, 90, 0}, 0.72f,
      V(Menu) | V(WideGrid) | V(Banker)},
 };
 

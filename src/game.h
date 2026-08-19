@@ -24,6 +24,17 @@ Studio *game_studio(void);
 // would otherwise still be wearing whatever the last game left on it.
 void game_studio_idle_update(void);
 void game_studio_idle_draw(void);
+// The on-screen diagnostic overlay, toggled with L on any screen: frame time,
+// the real refresh rate, and what the sound layer is doing.
+//
+// It exists because a console has no console. The `perf:` line goes to an
+// emulator's ISViewer or to a flashcart's USB link if something is listening,
+// and on a television in a living room it goes nowhere -- which is exactly
+// where the questions worth asking are ("is the frame rate there?", "did PAL60
+// take?"), and exactly where they were being answered by eye.
+void game_note_frame_time(uint32_t microseconds);
+void game_note_usblog(bool ok);
+
 void game_destroy_current_screen();
 void game_update();
 void game_draw();

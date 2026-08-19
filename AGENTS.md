@@ -300,6 +300,13 @@ have.
   The sharper version of the backwards-window rule, found by the value board:
   with twenty-three cells in two columns the last cell in reading order is in
   the *left* column, and a window anchored there cannot reach the right one.
+- **Depth defects can be hardware-only.** The banker's office backdrop sat a
+  tenth of a Blender unit -- six scene units -- proud of the left wall and fought
+  the audience painted on it, on a console, having looked correct under `ares`
+  throughout. An emulated RDP resolves depth more kindly than the real one,
+  whose sixteen bits are not spread evenly over the near-to-far range. Anything
+  parallel to and near another surface wants tens of scene units between them,
+  and wants checking on hardware.
 - **A decal needs real clearance, not a hair.** The depth buffer is 16 bits
   spread over the whole near-to-far range, so "just in front of" a surface has
   to be measured in scene units, not in the fraction of a Blender unit that

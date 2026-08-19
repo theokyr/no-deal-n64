@@ -6,9 +6,24 @@
 #include "fonts.h"
 #include "scene/scene.h"
 #include "audio/sound.h"
+#include "screens/screen_settings.h"
 
 State *state;
 bool debug = false;
+
+// Filled by the frame loop, read by the overlay below.
+static uint32_t frameMicroseconds = 0;
+static bool usblogReady = false;
+
+void game_note_frame_time(uint32_t microseconds)
+{
+    frameMicroseconds = microseconds;
+}
+
+void game_note_usblog(bool ok)
+{
+    usblogReady = ok;
+}
 
 // The style palette, applied to every font so that "^02" means the same thing
 // whichever face is drawing it. Styles are per-font in rdpq -- registering them
@@ -170,24 +185,27 @@ void game_draw()
 
     if (debug)
     {
-        // Use RDPQ for debug text, prepending font ID escape code ^10
-        if (state != NULL)
-        {
-            rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 10, 10, "^00Init Game State...OK");
-        }
-        else
-        {
-            rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 10, 10, "^00Init Game State...ERR");
-        }
+        // What a hardware run cannot otherwise tell you. The frame time is the
+        // measured one including the wait for vsync, so a number at the refresh
+        // period means the game finished in time and a larger one means it did
+        // not -- and the refresh rate beside it is read back from the VI, so it
+        // says what PAL60 actually did rather than what it was asked to do.
+        const float refresh = display_get_refresh_rate();
+        const uint32_t period = refresh > 0.0f ? (uint32_t)(1000000.0f / refresh) : 16683;
+        const Studio *studio = game_studio();
 
-        if (state->screenMenuState != NULL)
-        {
-            rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 10, 20, "^00Init ScreenMenuState...OK");
-        }
-        else
-        {
-            rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 10, 20, "^00Init ScreenMenuState...ERR");
-        }
+        rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 8, 18,
+                         "^0%c%lu us  vsync %lu us  %.2f Hz  cam %d",
+                         frameMicroseconds > period + 200 ? '2' : '0',
+                         (unsigned long)frameMicroseconds, (unsigned long)period,
+                         refresh, studio ? (int)studio->view : -1);
+        rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 8, 30,
+                         "^00%s  %dv  %d Hz  usb %s  %s",
+                         sound_available() ? "snd" : "SND OFF", SOUND_MUSIC_VOICES,
+                         sound_available() ? audio_get_frequency() : 0,
+                         usblogReady ? "ok" : "-",
+                         screen_settings_pal60_available() ? "PAL" : "NTSC");
+
     }
 }
 
@@ -195,6 +213,15 @@ void game_update_input()
 {
     controller_scan();
     struct controller_data keys = get_keys_down();
+
+    // L toggles the overlay, from any screen, because the screen you most want
+    // it on is whichever one is misbehaving. It is the only button this game
+    // does not otherwise use.
+    if (keys.c[0].L)
+    {
+        debug = !debug;
+    }
+
     switch (state->currentScreen)
     {
     case ScreenMenu:
