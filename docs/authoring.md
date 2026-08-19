@@ -65,6 +65,13 @@ f3d.apply(bpy.data.materials["MyMaterial"], texture="mytexture.png")
 | `cull_back=False` | draw both sides, for flat pieces |
 | `prim_color=(r, g, b, a)` | flat tint with no texture |
 | `combiner=f3d.COMBINER_TEX_PRIM` | texture × primitive colour, so the C side can tint each copy at draw time |
+| `clamp_s=False` / `clamp_t=False` | let the texture repeat on that axis; give the quad a UV rect wider than the texture to say how often |
+
+Repeating is per axis on purpose. The studio walls tile their audience sideways
+four times, but must not wrap top to bottom, where the stage lights along the
+top edge would bleed into the back row of the crowd along the bottom one. A
+texture meant to repeat also has to be *drawn* to: the wall's rows of heads run
+from x = -2 to x = 66 so the half at one edge completes the half at the other.
 
 There is no alpha *blending*, only alpha *testing*: a texel is opaque or it is
 gone. The N64 does not sort triangles, so real transparency self-overlaps.

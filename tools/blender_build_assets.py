@@ -293,6 +293,10 @@ def add_revolved(geometry, profile, segments, rect, centre=(0.0, 0.0)):
 # closed solids cull, because on a 60-odd triangle prop that is free RSP time.
 
 
+# How many times the wall texture repeats across a wall.
+WALL_REPEATS = 4
+
+
 def build_studio(textures):
     """Floor, back wall and both side walls. Audience and lights are painted on."""
     floor = Geometry()
@@ -301,14 +305,26 @@ def build_studio(textures):
                 make_material("studio_floor", textures, texture="studio_floor.png",
                               cull_back=False))
 
+    # The wall texture repeats sideways. Drawn once across twelve units, a head
+    # in the crowd is nearly two units wide -- as wide as the host is tall --
+    # and the audience reads as a row of boulders. Four repeats put a head at
+    # about thirty centimetres, which is a head.
+    #
+    # The texture was already drawn to tile: its rows of heads run from x = -2
+    # to x = 66 so that the half at one edge completes the half at the other.
+    # Only the UVs and the wrap mode were missing.
+    #
+    # S wraps and T does not. Wrapping T as well would blend the stage lights
+    # along the top edge into the back row of the crowd along the bottom one.
     walls = Geometry()
     top = 4.5
-    walls.quad((-6, 5, 0), (6, 5, 0), (6, 5, top), (-6, 5, top), (0, 0, 64, 64))
-    walls.quad((-6, -5, 0), (-6, 5, 0), (-6, 5, top), (-6, -5, top), (0, 0, 64, 64))
-    walls.quad((6, 5, 0), (6, -5, 0), (6, -5, top), (6, 5, top), (0, 0, 64, 64))
+    repeat = 64 * WALL_REPEATS
+    walls.quad((-6, 5, 0), (6, 5, 0), (6, 5, top), (-6, 5, top), (0, 0, repeat, 64))
+    walls.quad((-6, -5, 0), (-6, 5, 0), (-6, 5, top), (-6, -5, top), (0, 0, repeat, 64))
+    walls.quad((6, 5, 0), (6, -5, 0), (6, -5, top), (6, 5, top), (0, 0, repeat, 64))
     make_object("walls", walls,
                 make_material("studio_wall", textures, texture="studio_wall.png",
-                              cull_back=False))
+                              cull_back=False, clamp_s=False))
 
 
 def build_valueboard(textures):

@@ -115,7 +115,14 @@ def _tile_axis(size, clamp, mirror=False):
     }
 
 
-def _texture(image_name, size, clamp=True, mirror=False):
+def _texture(image_name, size, clamp=True, mirror=False, clamp_s=None, clamp_t=None):
+    """One texture descriptor. `clamp` sets both axes; `clamp_s`/`clamp_t`
+    override one of them.
+
+    Per-axis control exists for surfaces that repeat in one direction only --
+    the studio walls tile the audience sideways but must not wrap top to
+    bottom, where the stage lights would bleed into the back row of the crowd.
+    """
     width, height = size
     return {
         "tex_set": 1,
@@ -123,8 +130,8 @@ def _texture(image_name, size, clamp=True, mirror=False):
         "use_tex_reference": 0,
         "tex_reference": "0x00000000",
         "tex_reference_size": [width, height],
-        "S": _tile_axis(width, clamp, mirror),
-        "T": _tile_axis(height, clamp, mirror),
+        "S": _tile_axis(width, clamp if clamp_s is None else clamp_s, mirror),
+        "T": _tile_axis(height, clamp if clamp_t is None else clamp_t, mirror),
     }
 
 
@@ -140,6 +147,8 @@ def f3d_mat(
     fog=False,
     point_filter=True,
     clamp=True,
+    clamp_s=None,
+    clamp_t=None,
     mirror=False,
     prim_color=None,
     env_color=None,
@@ -164,8 +173,8 @@ def f3d_mat(
         # 1-cycle mode never reads combiner2, but the parser dereferences it
         # unconditionally, so it has to exist.
         "combiner2": dict(combiner),
-        "tex0": _texture(texture, texture_size, clamp, mirror),
-        "tex1": _texture(None, texture_size, clamp, mirror),
+        "tex0": _texture(texture, texture_size, clamp, mirror, clamp_s, clamp_t),
+        "tex1": _texture(None, texture_size, clamp, mirror, clamp_s, clamp_t),
         "set_prim": 1 if prim_color else 0,
         "prim_color": list(prim_color) if prim_color else [1.0, 1.0, 1.0, 1.0],
         "set_env": 1 if env_color else 0,
