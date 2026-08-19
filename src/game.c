@@ -65,6 +65,12 @@ void game_change_screen(Screen pScreen)
     state_change_screen(state, pScreen);
 }
 
+Studio *game_studio(void)
+{
+    if (!state || !state->studioLoaded) return NULL;
+    return &state->studio;
+}
+
 void game_update()
 {
     switch (state->currentScreen)

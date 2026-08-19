@@ -56,6 +56,19 @@ int scene_frame_index(void);
 // Points the camera at a target. Angles in the projection are degrees.
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees);
 
+// Screen position of a world point, for hanging 2D text and sprites on 3D
+// things. Returns false when the point is behind the camera, in which case the
+// outputs are untouched.
+//
+// The guard is the whole reason this exists rather than callers using
+// t3d_viewport_calc_viewspace_pos directly: that function divides by w without
+// telling the caller its sign, so a point behind the camera comes back as a
+// plausible on-screen position, mirrored through the centre. A case number
+// would then be drawn over the far side of the set rather than not at all.
+// scene_camera_look_at records the eye and forward vector, and this rejects
+// anything nearer than the near plane along it.
+bool scene_project(const fm_vec3_t *world, float *outX, float *outY);
+
 // --- Models ---------------------------------------------------------------
 //
 // A model is geometry plus, for a rigged one, a pose. It carries no transform:
@@ -93,10 +106,22 @@ typedef struct
     // DMAs them.
     T3DMat4FP *matrices;
     int count;
+
+    // How many of them to draw, from index 0. Defaults to `count`.
+    //
+    // This is how a case leaves the grid. Tiny3D draws a contiguous run of
+    // matrices, so hiding an arbitrary subset means packing the survivors to
+    // the front each frame and shortening the run -- not branching per copy,
+    // which would cost the batching that makes 26 cases affordable in the
+    // first place.
+    int visibleCount;
 } SceneInstances;
 
 bool scene_instances_init(SceneInstances *out, int count);
 void scene_instances_free(SceneInstances *instances);
+
+// Sets how many instances the next draw covers. Clamped to [0, count].
+void scene_instances_set_visible(SceneInstances *instances, int visible);
 
 // Rotation is in radians, XYZ Euler. Position is in scene units.
 void scene_instance_set(SceneInstances *instances, int index,
@@ -105,9 +130,9 @@ void scene_instance_set(SceneInstances *instances, int index,
 // Draws the model once, at one instance's transform.
 void scene_model_draw(SceneModel *model, const SceneInstances *instances, int index);
 
-// Draws the model at every instance, setting up its material once rather than
-// once per copy. This is the whole reason a 26-case grid is affordable: the
-// texture is uploaded to the RDP a single time.
+// Draws the model at every visible instance, setting up its material once
+// rather than once per copy. This is the whole reason a 26-case grid is
+// affordable: the texture is uploaded to the RDP a single time.
 void scene_model_draw_all(SceneModel *model, const SceneInstances *instances);
 
 // As scene_model_draw_all, but calls back between copies so the caller can
@@ -126,6 +151,10 @@ void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instan
 typedef struct
 {
     T3DAnim anim;
+    // What is playing, so scene_anim_play can tell "already running" from
+    // "switch to a different clip". Points into the model's own string table,
+    // so it is not owned and never freed.
+    const char *name;
     bool valid;
 } SceneAnim;
 
@@ -133,6 +162,13 @@ typedef struct
 // action's name. Returns false if the model has no such animation, which is
 // not fatal: the model then simply stays in its rest pose.
 bool scene_anim_start(SceneModel *model, SceneAnim *out, const char *name, bool loop);
+
+// Switches a slot to a different animation, or does nothing if that one is
+// already playing. This is what lets the host react to the game: the studio
+// calls it every frame with whichever pose the beat calls for, and only a
+// change costs anything.
+bool scene_anim_play(SceneModel *model, SceneAnim *anim, const char *name, bool loop);
+
 void scene_anim_stop(SceneAnim *anim);
 void scene_anim_update(SceneAnim *anim, float deltaSeconds);
 

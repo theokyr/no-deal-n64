@@ -12,11 +12,10 @@ typedef struct
     int cursorPositionMin;
     int cursorPositionMax;
 
-    // The whole set, orbited slowly behind the menu. The menu is the only
-    // screen showing the studio so far; see docs/v2-presentation.md for the
-    // five other cameras that will look at this same geometry.
-    Studio studio;
-    bool studioLoaded;
+    // Which camera the C buttons are inspecting, or StudioView_Menu for the
+    // normal orbit. The set is authored blind otherwise: every other camera is
+    // only reachable by playing far enough into a game to trigger it.
+    StudioView inspectView;
 } ScreenMenuState;
 
 ScreenMenuState *screen_menu_create();

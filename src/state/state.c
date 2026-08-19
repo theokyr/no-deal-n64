@@ -1,5 +1,7 @@
 #include "state.h"
 
+#include <libdragon.h>
+
 void state_create_current_screen(State *pState)
 {
     switch (pState->currentScreen)
@@ -84,6 +86,14 @@ State *state_create()
     state->screenPlayingState = NULL;
     state->screenHighScoresState = NULL;
     state->screenSettingsState = NULL;
+
+    // Before the first screen, because the menu draws the set on its first
+    // frame and screens no longer load it themselves.
+    state->studioLoaded = studio_init(&state->studio);
+    if (!state->studioLoaded)
+    {
+        debugf("state: studio unavailable, screens will draw 2D only\n");
+    }
 
     // Set initial screen and create/init its state
     state->currentScreen = ScreenMenu; // Start with menu

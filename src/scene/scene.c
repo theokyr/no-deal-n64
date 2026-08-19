@@ -7,6 +7,10 @@ static T3DViewport viewport;
 static int frameIndex = 0;
 static bool initialised = false;
 
+// The last camera placement, kept for scene_project's behind-the-camera test.
+static fm_vec3_t cameraEye = {{0, 0, 0}};
+static fm_vec3_t cameraForward = {{0, 0, -1}};
+
 // Lighting is fixed for now: one warm key light from the front-left plus
 // enough ambient that the unlit side of a character does not go black on a CRT.
 static const uint8_t colorAmbient[4] = {118, 116, 132, 0xFF};
@@ -69,6 +73,29 @@ void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float f
     t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(fovDegrees),
                                SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
     t3d_viewport_look_at(&viewport, eye, target, &(fm_vec3_t){{0, 1, 0}});
+
+    cameraEye = *eye;
+    fm_vec3_sub(&cameraForward, target, eye);
+    fm_vec3_norm(&cameraForward, &cameraForward);
+}
+
+bool scene_project(const fm_vec3_t *world, float *outX, float *outY)
+{
+    if (!world) return false;
+
+    // Depth along the view direction. t3d_viewport_calc_viewspace_pos divides
+    // by w and discards its sign, so a point behind the camera would come back
+    // as a mirrored on-screen position rather than as a failure.
+    fm_vec3_t toPoint;
+    fm_vec3_sub(&toPoint, world, &cameraEye);
+    if (fm_vec3_dot(&toPoint, &cameraForward) <= SCENE_NEAR_PLANE) return false;
+
+    fm_vec3_t screen = {{0, 0, 0}};
+    t3d_viewport_calc_viewspace_pos(&viewport, &screen, world);
+
+    if (outX) *outX = screen.v[0];
+    if (outY) *outY = screen.v[1];
+    return true;
 }
 
 void scene_begin_2d(void)
@@ -138,7 +165,16 @@ bool scene_instances_init(SceneInstances *out, int count)
     if (!out->matrices) return false;
 
     out->count = count;
+    out->visibleCount = count;
     return true;
+}
+
+void scene_instances_set_visible(SceneInstances *instances, int visible)
+{
+    if (!instances) return;
+    if (visible < 0) visible = 0;
+    if (visible > instances->count) visible = instances->count;
+    instances->visibleCount = visible;
 }
 
 void scene_instances_free(SceneInstances *instances)
@@ -196,6 +232,7 @@ void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instan
                                  SceneInstanceCallback callback, void *userData)
 {
     if (!model || !model->model || !instances || !instances->matrices) return;
+    if (instances->visibleCount <= 0) return;
 
     if (model->skinned) t3d_skeleton_use(&model->skeleton);
     const T3DMat4FP *bones = bone_matrices(model);
@@ -211,7 +248,7 @@ void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instan
     {
         t3d_model_draw_material(iter.object->material, &state);
 
-        for (int i = 0; i < instances->count; ++i)
+        for (int i = 0; i < instances->visibleCount; ++i)
         {
             if (callback) callback(userData, i);
             t3d_matrix_push(instance_matrix(instances, i));
@@ -247,8 +284,22 @@ bool scene_anim_start(SceneModel *model, SceneAnim *out, const char *name, bool 
     out->anim = t3d_anim_create(model->model, name);
     t3d_anim_set_looping(&out->anim, loop);
     t3d_anim_attach(&out->anim, &model->skeleton);
+    out->name = name;
     out->valid = true;
     return true;
+}
+
+bool scene_anim_play(SceneModel *model, SceneAnim *anim, const char *name, bool loop)
+{
+    if (!model || !anim || !name) return false;
+
+    // Compared by pointer first because every caller passes a string literal
+    // from the same translation unit, which makes the common "nothing changed"
+    // case free.
+    if (anim->valid && (anim->name == name || strcmp(anim->name, name) == 0)) return true;
+
+    scene_anim_stop(anim);
+    return scene_anim_start(model, anim, name, loop);
 }
 
 void scene_anim_stop(SceneAnim *anim)

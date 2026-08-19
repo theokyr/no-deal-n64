@@ -105,6 +105,11 @@ def draw_digit(draw, char, x, y, colour):
     if segments[6] == "1": draw.line([(x, y1), (x1, y1)], fill=colour)
 
 
+# The number plate. Dark enough to carry a one-pixel stroke against the light
+# grey of a case, warm enough not to read as a hole in it.
+NUMBER_PLATE = (26, 30, 54, 255)
+NUMBER_INK = (255, 214, 92, 255)
+
 # The atlas geometry. `src/scene/scene.h` has to agree with these three numbers
 # and says so; they are what turns a case number into a tile window.
 NUM_CELL_W, NUM_CELL_H = 12, 10
@@ -116,6 +121,13 @@ def case_numbers():
 
     One texture and one tile-window change per case, instead of 26 textures or
     26 sets of UVs. See docs/v2-presentation.md section 6.
+
+    Each cell is a filled dark plate with the number on it, not bare glyphs on
+    transparency. White seven-segment strokes one pixel wide, drawn straight
+    onto the light grey of the case, are close to invisible even in a close-up
+    -- the number reads as a smudge rather than as a number. A plate also makes
+    bilinear filtering harmless: neighbouring cells bleed the same dark colour
+    across a cell edge instead of bleeding a neighbour's digits.
     """
     image = new_image(CLEAR)
     draw = ImageDraw.Draw(image)
@@ -123,12 +135,14 @@ def case_numbers():
         index = number - 1
         cx = (index % NUM_COLUMNS) * NUM_CELL_W
         cy = (index // NUM_COLUMNS) * NUM_CELL_H
+        draw.rectangle([cx, cy, cx + NUM_CELL_W - 1, cy + NUM_CELL_H - 1],
+                       fill=NUMBER_PLATE)
         text = str(number)
         if len(text) == 1:
-            draw_digit(draw, text, cx + 4, cy + 1, WHITE)
+            draw_digit(draw, text, cx + 4, cy + 1, NUMBER_INK)
         else:
-            draw_digit(draw, text[0], cx + 1, cy + 1, WHITE)
-            draw_digit(draw, text[1], cx + 7, cy + 1, WHITE)
+            draw_digit(draw, text[0], cx + 1, cy + 1, NUMBER_INK)
+            draw_digit(draw, text[1], cx + 7, cy + 1, NUMBER_INK)
     return image
 
 

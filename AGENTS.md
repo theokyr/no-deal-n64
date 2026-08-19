@@ -45,7 +45,7 @@ Do not add a build system, package manager, or dependency. The Makefile plus
 | `src/screens/screen_*.c/.h` | One screen each: menu, playing, high scores, settings. |
 | `src/screens/views/playing/view_*.c/.h` | Sub-views of the playing screen (grid rendering + cursor input). |
 | `src/scene/scene.c/.h` | Tiny3D wrapper: camera, lighting, models, instances, animation. |
-| `src/scene/studio.c/.h` | The set: every 3D asset, loaded once and placed once. |
+| `src/scene/studio.c/.h` | The set: every 3D asset, its six cameras, and where each is drawn. |
 | `src/rendering.h` | Screen and box-sprite dimensions. |
 | `src/fonts.h` | Font id and the `FONT_SIZE_*` aliases. |
 | `tests/test_nodeal.c` | Host tests for `src/logic` and `src/ui`. |
@@ -246,6 +246,27 @@ have.
   26 models. `scene_model_draw_all` walks the model's objects and applies each
   material once for the whole batch; calling `t3d_model_draw` per copy instead
   re-uploads the texture to the RDP twenty-six times a frame.
+- **The set is owned by `State`, not by a screen.** `studio_init` runs once in
+  `state_create`, before the first screen exists, and screens reach it through
+  `game_studio()`. It used to live in `ScreenMenuState`, which meant pressing
+  Start threw away twenty loaded models and reloaded them, because
+  `state_change_screen` destroys the outgoing screen first.
+- **A screen picks a camera, not a camera position.** `studio_camera_set` takes
+  one of six `StudioView`s and is safe to call every frame; the studio owns
+  where that view is, how it drifts, and the twelve-frame eased blend when it
+  changes. Camera placement happens in `studio_update`, not at draw time,
+  because t3d advances its buffered viewport slot inside `t3d_viewport_attach`
+  — a camera set after that lands on the *next* frame.
+- **Every placement carries a mask of the views it appears in.** The banker
+  cutaway draws three models; the wide shot does not draw the props scattered
+  on the table for the menu. `studio_place_everything` writes only the visible
+  ones and shortens each model's instance run, which is also how a case leaves
+  the grid: matrices are packed to the front and `visibleCount` shortened,
+  never branched over per copy. `Studio.caseNumber[]` is the parallel table
+  that tells the number callback which case a packed matrix belongs to.
+- **The C buttons on the menu walk all six cameras** and hide the 2D menu while
+  they do. Framing a camera otherwise means playing far enough into a game to
+  trigger it.
 - **rdpq cannot see t3d's triangles.** t3d feeds the RDP from the RSP, so rdpq's
   state tracker does not know the RDP is busy and will not insert its usual
   syncs. `scene_begin_2d()` issues `rdpq_sync_pipe()`/`rdpq_sync_tile()` before

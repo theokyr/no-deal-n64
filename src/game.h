@@ -13,6 +13,11 @@ void game_init();
 void game_init_playing_state();
 void game_init_current_screen();
 void game_change_screen(Screen pScreen);
+
+// The set. Owned by State and shared by every screen, so a screen that wants 3D
+// asks for it here rather than loading its own. NULL if nothing loaded, which
+// every caller has to handle: a missing asset leaves the game playable in 2D.
+Studio *game_studio(void);
 void game_destroy_current_screen();
 void game_update();
 void game_draw();

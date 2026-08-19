@@ -19,61 +19,90 @@
 // The table top, so the props standing on it do not have to repeat the number.
 #define TABLE_TOP_Y 0.795f
 
+// Which cameras a placement appears in. Everything on the set is in shot from
+// somewhere, and almost nothing is in shot from everywhere -- the banker
+// cutaway looks at a corner that contains no cases, no table and no host, so
+// paying for them there is pure waste. This mask is the main lever on the
+// triangle budget of docs/v2-presentation.md section 3.
+#define V(view) (1u << (StudioView_##view))
+#define V_ALL ((1u << StudioView_Count) - 1u)
+
+// The set itself, minus the banker's corner: the four cameras that look at the
+// studio floor.
+#define V_STUDIO_FLOOR (V(Menu) | V(WideGrid) | V(CaseReveal) | V(OfferTable) | V(PlayerCase))
+
 typedef struct
 {
     StudioModelId model;
     float position[3];        // metres, scene axes
     float rotationDegrees[3]; // XYZ Euler
     float scale;
+    uint32_t views;
 } StudioPlacement;
 
 // One row per copy of a model that appears on the set. A model with no row
 // here is loaded but never drawn, which is how a work-in-progress asset stays
 // out of the frame without being deleted.
 static const StudioPlacement placements[] = {
-    {StudioModel_Studio, {0.0f, 0.0f, 0.0f}, {0, 0, 0}, 1.0f},
+    {StudioModel_Studio, {0.0f, 0.0f, 0.0f}, {0, 0, 0}, 1.0f, V_ALL},
 
     // Value boards flank the case grid, angled in towards the camera.
-    {StudioModel_ValueBoard, {-3.7f, 0.4f, -3.1f}, {0, 22, 0}, 1.0f},
-    {StudioModel_ValueBoard, {3.7f, 0.4f, -3.1f}, {0, -22, 0}, 1.0f},
+    {StudioModel_ValueBoard, {-3.7f, 0.4f, -3.1f}, {0, 22, 0}, 1.0f, V_STUDIO_FLOOR},
+    {StudioModel_ValueBoard, {3.7f, 0.4f, -3.1f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
 
     // The offer table, stage right and pushed back, with everything that
     // lives on it. Its position is chosen against the 2D menu, which occupies
     // the left third of the screen: the set is dressed so that what is worth
     // looking at lands in the part of the frame the text leaves alone.
-    {StudioModel_Table, {2.9f, 0.0f, -0.9f}, {0, -22, 0}, 1.0f},
-    {StudioModel_Phone, {2.60f, TABLE_TOP_Y, -0.68f}, {0, -22, 0}, 1.0f},
-    {StudioModel_Button, {3.12f, TABLE_TOP_Y, -0.54f}, {0, -22, 0}, 1.0f},
-    {StudioModel_Button, {3.42f, TABLE_TOP_Y, -0.66f}, {0, -22, 0}, 1.0f},
-    {StudioModel_CaseOpen, {2.30f, TABLE_TOP_Y, -1.12f}, {0, -14, 0}, 1.0f},
+    {StudioModel_Table, {2.9f, 0.0f, -0.9f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
+    {StudioModel_Phone, {2.60f, TABLE_TOP_Y, -0.68f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
+    {StudioModel_Button, {3.12f, TABLE_TOP_Y, -0.54f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
+    {StudioModel_Button, {3.42f, TABLE_TOP_Y, -0.66f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
 
-    // Prizes and joke prizes, dressed on and beside the table.
-    {StudioModel_CashSmall, {2.92f, TABLE_TOP_Y, -1.04f}, {0, -30, 0}, 1.0f},
-    {StudioModel_CashMedium, {3.35f, TABLE_TOP_Y, -0.98f}, {0, -18, 0}, 1.0f},
-    {StudioModel_CashLarge, {4.15f, 0.0f, -0.35f}, {0, -12, 0}, 1.0f},
-    {StudioModel_TrashSpoon, {2.18f, TABLE_TOP_Y, -0.40f}, {0, 0, 0}, 1.0f},
-    {StudioModel_TrashPencil, {2.38f, TABLE_TOP_Y, -0.34f}, {0, 0, 0}, 1.0f},
-    {StudioModel_TrashDuck, {2.82f, TABLE_TOP_Y, -0.30f}, {0, 0, 0}, 1.0f},
-    {StudioModel_TrashApple, {3.12f, TABLE_TOP_Y, -0.26f}, {0, 0, 0}, 1.0f},
-    {StudioModel_TrashBanana, {3.42f, TABLE_TOP_Y, -0.30f}, {0, 0, 0}, 1.0f},
+    // Menu dressing. The open case and the loose prizes make the set look
+    // lived-in behind the title, and are in nobody's way there; during a game
+    // the table has the player's own case on it instead and these would be
+    // clutter around the one prop that matters.
+    {StudioModel_CaseOpen, {2.30f, TABLE_TOP_Y, -1.12f}, {0, -14, 0}, 1.0f, V(Menu)},
+    {StudioModel_CashSmall, {2.92f, TABLE_TOP_Y, -1.04f}, {0, -30, 0}, 1.0f, V(Menu)},
+    {StudioModel_CashMedium, {3.35f, TABLE_TOP_Y, -0.98f}, {0, -18, 0}, 1.0f, V(Menu)},
+    {StudioModel_CashLarge, {4.15f, 0.0f, -0.35f}, {0, -12, 0}, 1.0f, V(Menu)},
+    {StudioModel_TrashSpoon, {2.18f, TABLE_TOP_Y, -0.40f}, {0, 0, 0}, 1.0f, V(Menu)},
+    {StudioModel_TrashPencil, {2.38f, TABLE_TOP_Y, -0.34f}, {0, 0, 0}, 1.0f, V(Menu)},
+    {StudioModel_TrashDuck, {2.82f, TABLE_TOP_Y, -0.30f}, {0, 0, 0}, 1.0f, V(Menu)},
+    {StudioModel_TrashApple, {3.12f, TABLE_TOP_Y, -0.26f}, {0, 0, 0}, 1.0f, V(Menu)},
+    {StudioModel_TrashBanana, {3.42f, TABLE_TOP_Y, -0.30f}, {0, 0, 0}, 1.0f, V(Menu)},
 
-    // The host, front and centre-right, turned back into the set. He is the
-    // most expensive character on screen, so he is also the one placed where
-    // he can actually be seen.
-    {StudioModel_Host, {1.15f, 0.0f, 1.35f}, {0, -34, 0}, 1.0f},
+    // The host stands in two different places, because the menu and the game
+    // want opposite things from him. On the menu he is the subject, so he is
+    // centre frame and close. In play he would be standing in front of the
+    // board the player is trying to read, so he moves stage right to the table
+    // he actually works at -- which is also where he needs to be for the offer
+    // camera to see him and the buttons in the same shot.
+    {StudioModel_Host, {1.15f, 0.0f, 1.35f}, {0, -34, 0}, 1.0f, V(Menu)},
+    {StudioModel_Host, {1.95f, 0.0f, 0.70f}, {0, -26, 0}, 1.0f,
+     V(WideGrid) | V(CaseReveal) | V(OfferTable) | V(PlayerCase)},
 
     // Two show models beside the grid. One mesh, one texture, two matrices.
-    {StudioModel_ShowModel, {-4.0f, 0.0f, -2.1f}, {0, 28, 0}, 1.0f},
-    {StudioModel_ShowModel, {4.0f, 0.0f, -2.1f}, {0, -28, 0}, 1.0f},
+    {StudioModel_ShowModel, {-4.0f, 0.0f, -2.1f}, {0, 28, 0}, 1.0f,
+     V(Menu) | V(WideGrid) | V(CaseReveal)},
+    {StudioModel_ShowModel, {4.0f, 0.0f, -2.1f}, {0, -28, 0}, 1.0f,
+     V(Menu) | V(WideGrid) | V(CaseReveal)},
 
     // The banker's window, cut into the left wall: the office backdrop sits
     // just inside the wall and the silhouette just in front of it, so the
-    // cutaway later is a camera move rather than a scene change.
-    {StudioModel_BankerOffice, {-5.90f, 0.35f, -1.6f}, {0, 90, 0}, 0.62f},
-    {StudioModel_Banker, {-5.55f, 0.55f, -1.6f}, {0, 90, 0}, 0.72f},
+    // cutaway is a camera move rather than a scene change.
+    {StudioModel_BankerOffice, {-5.90f, 0.35f, -1.6f}, {0, 90, 0}, 0.62f,
+     V(Menu) | V(WideGrid) | V(Banker)},
+    {StudioModel_Banker, {-5.55f, 0.55f, -1.6f}, {0, 90, 0}, 0.72f,
+     V(Menu) | V(WideGrid) | V(Banker)},
 };
 
 #define PLACEMENT_COUNT ((int)(sizeof(placements) / sizeof(placements[0])))
+
+// The cases are in shot from every camera that looks at the studio floor: even
+// the reveal and the offer have the grid somewhere behind them.
+#define V_CASES V_STUDIO_FLOOR
 
 // Where the 26 cases go: four rows of 7, 7, 7 and 5, centred and rising.
 #define CASE_COLUMNS 7
@@ -100,11 +129,21 @@ static void case_position(int index, float outPosition[3])
     outPosition[2] = CASE_Z;
 }
 
+// Where the case the player keeps ends up: on the offer table, beside the
+// phone and the deal buttons, the way the show does it.
+static const float playerCasePosition[3] = {2.34f, TABLE_TOP_Y, -1.04f};
+#define PLAYER_CASE_ROTATION_Y (-22.0f)
+
 // The number decal stands on the case's front face, in its upper half. The
 // case is 0.11 thick and 0.34 tall (tools/blender_build_assets.py), so half
 // the thickness plus a hair clears the surface without z-fighting.
 #define CASE_NUMBER_OFFSET_Y 0.20f
 #define CASE_NUMBER_OFFSET_Z 0.062f
+
+// How far the case under the cursor leans out of the grid. Small on purpose:
+// enough to separate it from its neighbours, not enough to break the wall.
+#define CASE_HIGHLIGHT_LIFT 0.05f
+#define CASE_HIGHLIGHT_OUT 0.07f
 
 static const char *const modelPaths[StudioModel_Count] = {
     [StudioModel_Studio] = "rom:/studio.t3dm",
@@ -131,6 +170,8 @@ static const char *const modelPaths[StudioModel_Count] = {
 
 // --- Placement ------------------------------------------------------------
 
+static void studio_place_cases(Studio *pStudio);
+
 static void set_instance(Studio *pStudio, StudioModelId model, int index,
                          const float positionMetres[3],
                          const float rotationDegrees[3], float scale)
@@ -149,27 +190,67 @@ static void set_instance(Studio *pStudio, StudioModelId model, int index,
 static void studio_place_everything(Studio *pStudio)
 {
     int used[StudioModel_Count] = {0};
+    const uint32_t viewBit = 1u << pStudio->view;
 
     for (int i = 0; i < PLACEMENT_COUNT; ++i)
     {
         const StudioPlacement *placement = &placements[i];
+        if (!(placement->views & viewBit)) continue;
+
         set_instance(pStudio, placement->model, used[placement->model]++,
                      placement->position, placement->rotationDegrees,
                      placement->scale);
     }
 
-    for (int i = 0; i < STUDIO_CASE_COUNT; ++i)
+    for (int i = 0; i < StudioModel_Count; ++i)
+    {
+        if (i == StudioModel_CaseClosed || i == StudioModel_CaseNumber) continue;
+        scene_instances_set_visible(&pStudio->placements[i], used[i]);
+    }
+
+    studio_place_cases(pStudio);
+}
+
+// The case grid. Every case that is still in the game is written into the
+// front of the instance array and counted; the rest are simply not drawn, and
+// the parallel caseNumber table is what lets the number callback still know
+// which number each surviving matrix belongs to.
+static void studio_place_cases(Studio *pStudio)
+{
+    const uint32_t viewBit = 1u << pStudio->view;
+    if (!(V_CASES & viewBit))
+    {
+        scene_instances_set_visible(&pStudio->placements[StudioModel_CaseClosed], 0);
+        scene_instances_set_visible(&pStudio->placements[StudioModel_CaseNumber], 0);
+        return;
+    }
+
+    int drawn = 0;
+    for (int slot = 0; slot < STUDIO_CASE_COUNT; ++slot)
     {
         float position[3];
-        case_position(i, position);
-        set_instance(pStudio, StudioModel_CaseClosed, i, position,
+        case_position(slot, position);
+
+        if (slot == pStudio->focusCase)
+        {
+            position[1] += CASE_HIGHLIGHT_LIFT;
+            position[2] += CASE_HIGHLIGHT_OUT;
+        }
+
+        set_instance(pStudio, StudioModel_CaseClosed, drawn, position,
                      (float[3]){0, 0, 0}, 1.0f);
 
         position[1] += CASE_NUMBER_OFFSET_Y;
         position[2] += CASE_NUMBER_OFFSET_Z;
-        set_instance(pStudio, StudioModel_CaseNumber, i, position,
+        set_instance(pStudio, StudioModel_CaseNumber, drawn, position,
                      (float[3]){0, 0, 0}, 1.0f);
+
+        pStudio->caseNumber[drawn] = slot + 1;
+        ++drawn;
     }
+
+    scene_instances_set_visible(&pStudio->placements[StudioModel_CaseClosed], drawn);
+    scene_instances_set_visible(&pStudio->placements[StudioModel_CaseNumber], drawn);
 }
 
 // --- Lifetime -------------------------------------------------------------
@@ -178,7 +259,7 @@ static int placement_count_for(StudioModelId model)
 {
     if (model == StudioModel_CaseClosed || model == StudioModel_CaseNumber)
     {
-        return STUDIO_CASE_COUNT;
+        return STUDIO_CASE_SLOTS;
     }
 
     int count = 0;
@@ -193,6 +274,8 @@ bool studio_init(Studio *pStudio)
 {
     if (!pStudio) return false;
     memset(pStudio, 0, sizeof(*pStudio));
+
+    pStudio->focusCase = -1;
 
     int loaded = 0;
     for (int i = 0; i < StudioModel_Count; ++i)
@@ -239,6 +322,11 @@ bool studio_init(Studio *pStudio)
     scene_anim_start(&pStudio->models[StudioModel_Banker],
                      &pStudio->bankerIdle, "Idle", true);
 
+    // The camera starts where it is, not somewhere else: without this the
+    // first frame blends in from an all-zero shot inside the floor.
+    pStudio->view = StudioView_Menu;
+    pStudio->cutFrame = STUDIO_CUT_FRAMES;
+
     pStudio->ready = true;
     return true;
 }
@@ -261,6 +349,219 @@ void studio_free(Studio *pStudio)
     pStudio->ready = false;
 }
 
+// --- Camera ---------------------------------------------------------------
+
+// Every camera drifts. A completely still shot of a still set looks like a
+// paused game, and the drift costs two sines a frame -- but it is deliberately
+// under a tenth of a metre, because this is a camera that is meant to be
+// looking rather than moving.
+#define DRIFT_PERIOD 0.31f
+
+static float drift(const Studio *pStudio, float amplitude, float phase)
+{
+    return amplitude * sinf(pStudio->orbit * DRIFT_PERIOD + phase);
+}
+
+// C6 MENU_ORBIT: a slow arc across the front of the set. It never swings round
+// the back, because the set has three walls and no fourth one.
+#define MENU_ORBIT_RADIUS 7.4f
+#define MENU_ORBIT_SWEEP_DEGREES 20.0f
+#define MENU_ORBIT_HEIGHT 2.5f
+
+static void shot_menu(const Studio *pStudio, StudioShot *out)
+{
+    float angle = DEGREES(MENU_ORBIT_SWEEP_DEGREES) * sinf(pStudio->orbit);
+
+    const float targetX = 0.0f, targetY = 1.15f, targetZ = -1.6f;
+
+    out->eye[0] = targetX + sinf(angle) * MENU_ORBIT_RADIUS;
+    out->eye[1] = MENU_ORBIT_HEIGHT;
+    out->eye[2] = targetZ + cosf(angle) * MENU_ORBIT_RADIUS;
+    out->target[0] = targetX;
+    out->target[1] = targetY;
+    out->target[2] = targetZ;
+    out->fov = 60.0f;
+}
+
+// C1 WIDE_GRID: the working camera, and the one the player spends the game
+// looking through. Framed to hold the grid, both value boards and the offer
+// table at once, because the player's own case sits on that table from the
+// moment they pick it and has to stay in shot.
+static void shot_wide_grid(const Studio *pStudio, StudioShot *out)
+{
+    out->eye[0] = 0.45f + drift(pStudio, 0.12f, 0.0f);
+    out->eye[1] = 1.95f + drift(pStudio, 0.04f, 1.7f);
+    out->eye[2] = 3.30f;
+    out->target[0] = 0.55f;
+    out->target[1] = 1.38f;
+    out->target[2] = -2.30f;
+    out->fov = 56.0f;
+}
+
+// C2 CASE_MEDIUM: in on one case, from slightly above and to the side so the
+// lid has somewhere to open into.
+static void shot_case_reveal(const Studio *pStudio, StudioShot *out)
+{
+    float position[3] = {0.0f, 1.2f, CASE_Z};
+    if (pStudio->focusCase >= 0 && pStudio->focusCase < STUDIO_CASE_COUNT)
+    {
+        case_position(pStudio->focusCase, position);
+    }
+
+    out->eye[0] = position[0] + 0.40f + drift(pStudio, 0.04f, 0.0f);
+    out->eye[1] = position[1] + 0.55f;
+    out->eye[2] = position[2] + 2.60f;
+    out->target[0] = position[0];
+    out->target[1] = position[1] + 0.14f;
+    out->target[2] = position[2];
+    out->fov = 46.0f;
+}
+
+// C3 OFFER_TABLE: the table, the phone, the two buttons and the host behind
+// them. The player's own case is on the left of this frame.
+static void shot_offer_table(const Studio *pStudio, StudioShot *out)
+{
+    out->eye[0] = 3.00f + drift(pStudio, 0.06f, 0.6f);
+    out->eye[1] = 1.32f + drift(pStudio, 0.03f, 2.2f);
+    out->eye[2] = 1.85f;
+    out->target[0] = 2.50f;
+    out->target[1] = 0.92f;
+    out->target[2] = -0.80f;
+    out->fov = 58.0f;
+}
+
+// C4 BANKER_CUTAWAY: the one camera with a scripted move rather than a drift.
+// It creeps in on the silhouette over the length of the offer delay, which is
+// the whole tonal point of the shot -- and the reason it is worth the extra
+// geometry sitting behind the wall.
+#define BANKER_DOLLY_FRAMES 150.0f
+
+static void shot_banker(const Studio *pStudio, StudioShot *out)
+{
+    float t = (float)pStudio->viewFrames / BANKER_DOLLY_FRAMES;
+    if (t > 1.0f) t = 1.0f;
+
+    out->eye[0] = -3.10f - t * 0.60f;
+    out->eye[1] = 1.48f - t * 0.16f;
+    out->eye[2] = -1.05f - t * 0.18f;
+    out->target[0] = -5.62f;
+    out->target[1] = 1.12f;
+    out->target[2] = -1.60f;
+    out->fov = 56.0f - t * 7.0f;
+}
+
+// C5 PLAYER_CASE_HERO: the player's own case on the table, close.
+static void shot_player_case(const Studio *pStudio, StudioShot *out)
+{
+    out->eye[0] = playerCasePosition[0] - 0.10f + drift(pStudio, 0.04f, 1.1f);
+    out->eye[1] = playerCasePosition[1] + 0.46f;
+    out->eye[2] = playerCasePosition[2] + 1.55f;
+    out->target[0] = playerCasePosition[0];
+    out->target[1] = playerCasePosition[1] + 0.15f;
+    out->target[2] = playerCasePosition[2];
+    out->fov = 44.0f;
+}
+
+static void studio_shot_for(const Studio *pStudio, StudioView view, StudioShot *out)
+{
+    switch (view)
+    {
+    case StudioView_WideGrid:   shot_wide_grid(pStudio, out); break;
+    case StudioView_CaseReveal: shot_case_reveal(pStudio, out); break;
+    case StudioView_OfferTable: shot_offer_table(pStudio, out); break;
+    case StudioView_Banker:     shot_banker(pStudio, out); break;
+    case StudioView_PlayerCase: shot_player_case(pStudio, out); break;
+    case StudioView_Menu:
+    case StudioView_Count:
+    default:                    shot_menu(pStudio, out); break;
+    }
+}
+
+void studio_camera_set(Studio *pStudio, StudioView view)
+{
+    if (!pStudio || view < 0 || view >= StudioView_Count) return;
+    if (pStudio->view == view) return;
+
+    // The blend starts from where the outgoing camera is now. A cut that
+    // interrupts a cut therefore snaps to the interrupted blend's current
+    // position, which is close enough at twelve frames not to be visible and
+    // avoids keeping a second shot around to interpolate from.
+    studio_shot_for(pStudio, pStudio->view, &pStudio->cutFrom);
+
+    pStudio->view = view;
+    pStudio->cutFrame = 0;
+    pStudio->viewFrames = 0;
+}
+
+void studio_focus_case(Studio *pStudio, int slot)
+{
+    if (!pStudio) return;
+    pStudio->focusCase = (slot >= 0 && slot < STUDIO_CASE_COUNT) ? slot : -1;
+}
+
+bool studio_case_anchor(const Studio *pStudio, int slot, fm_vec3_t *out)
+{
+    if (!pStudio || !out) return false;
+
+    float position[3];
+    if (slot == STUDIO_PLAYER_CASE_SLOT)
+    {
+        position[0] = playerCasePosition[0];
+        position[1] = playerCasePosition[1];
+        position[2] = playerCasePosition[2];
+    }
+    else if (slot >= 0 && slot < STUDIO_CASE_COUNT)
+    {
+        case_position(slot, position);
+        if (slot == pStudio->focusCase)
+        {
+            position[1] += CASE_HIGHLIGHT_LIFT;
+            position[2] += CASE_HIGHLIGHT_OUT;
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    out->v[0] = M(position[0]);
+    out->v[1] = M(position[1] + CASE_NUMBER_OFFSET_Y);
+    out->v[2] = M(position[2] + CASE_NUMBER_OFFSET_Z);
+    return true;
+}
+
+// Smoothstep, so a cut leaves and arrives at rest instead of starting and
+// stopping abruptly. With STUDIO_CUT_FRAMES at 12 the difference is small but
+// it is the difference between a camera and a teleport.
+static float ease(float t)
+{
+    if (t <= 0.0f) return 0.0f;
+    if (t >= 1.0f) return 1.0f;
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static void studio_apply_camera(Studio *pStudio)
+{
+    StudioShot live;
+    studio_shot_for(pStudio, pStudio->view, &live);
+
+    StudioShot shot = live;
+    if (pStudio->cutFrame < STUDIO_CUT_FRAMES)
+    {
+        float t = ease((float)pStudio->cutFrame / (float)STUDIO_CUT_FRAMES);
+        for (int i = 0; i < 3; ++i)
+        {
+            shot.eye[i] = pStudio->cutFrom.eye[i] + (live.eye[i] - pStudio->cutFrom.eye[i]) * t;
+            shot.target[i] = pStudio->cutFrom.target[i] + (live.target[i] - pStudio->cutFrom.target[i]) * t;
+        }
+        shot.fov = pStudio->cutFrom.fov + (live.fov - pStudio->cutFrom.fov) * t;
+    }
+
+    fm_vec3_t eye = {{M(shot.eye[0]), M(shot.eye[1]), M(shot.eye[2])}};
+    fm_vec3_t target = {{M(shot.target[0]), M(shot.target[1]), M(shot.target[2])}};
+    scene_camera_look_at(&eye, &target, shot.fov);
+}
+
 // --- Update ---------------------------------------------------------------
 
 void studio_update(Studio *pStudio)
@@ -269,6 +570,9 @@ void studio_update(Studio *pStudio)
 
     pStudio->orbit += 0.004f;
     if (pStudio->orbit > 2.0f * (float)M_PI) pStudio->orbit -= 2.0f * (float)M_PI;
+
+    if (pStudio->cutFrame < STUDIO_CUT_FRAMES) ++pStudio->cutFrame;
+    ++pStudio->viewFrames;
 
     scene_anim_update(&pStudio->hostIdle, SCENE_FRAME_SECONDS);
     scene_anim_update(&pStudio->showModelIdle, SCENE_FRAME_SECONDS);
@@ -283,43 +587,23 @@ void studio_update(Studio *pStudio)
     scene_model_pose_update(&pStudio->models[StudioModel_Phone]);
     scene_model_pose_update(&pStudio->models[StudioModel_Button]);
     scene_model_pose_update(&pStudio->models[StudioModel_Banker]);
-}
 
-// --- Camera ---------------------------------------------------------------
-
-// C6 MENU_ORBIT: a slow arc across the front of the set. It never swings round
-// the back, because the set has three walls and no fourth one.
-#define MENU_ORBIT_RADIUS 7.4f
-#define MENU_ORBIT_SWEEP_DEGREES 20.0f
-#define MENU_ORBIT_HEIGHT 2.5f
-
-void studio_camera_menu(const Studio *pStudio)
-{
-    float angle = DEGREES(MENU_ORBIT_SWEEP_DEGREES) * sinf(pStudio ? pStudio->orbit : 0.0f);
-
-    const float targetX = 0.0f;
-    const float targetY = 1.15f;
-    const float targetZ = -1.6f;
-
-    fm_vec3_t eye = {{
-        M(targetX + sinf(angle) * MENU_ORBIT_RADIUS),
-        M(MENU_ORBIT_HEIGHT),
-        M(targetZ + cosf(angle) * MENU_ORBIT_RADIUS),
-    }};
-    fm_vec3_t target = {{M(targetX), M(targetY), M(targetZ)}};
-
-    scene_camera_look_at(&eye, &target, 60.0f);
+    // The camera is placed here rather than at draw time because t3d advances
+    // its buffered viewport slot inside t3d_viewport_attach: a camera set after
+    // that lands on the next frame instead of this one.
+    studio_apply_camera(pStudio);
 }
 
 // --- Draw -----------------------------------------------------------------
 
 // Called between copies of the case-number quad. Every case shares one atlas
 // and one two-triangle mesh; this is what makes each copy show a different
-// number. Cases are numbered from one, in grid order.
+// number. The matrices are packed, so which number belongs to which matrix
+// comes from the parallel table filled during placement.
 static void select_case_number(void *userData, int index)
 {
-    (void)userData;
-    scene_number_window(index + 1);
+    const Studio *pStudio = (const Studio *)userData;
+    scene_number_window(pStudio->caseNumber[index]);
 }
 
 // The two buttons share one dome and one texture: DEAL is the left half of it,
@@ -344,7 +628,8 @@ void studio_draw(Studio *pStudio)
 
     // Set and dressing first, then the props, then the people. Order is not
     // load-bearing -- everything is depth-tested and nothing is blended -- but
-    // it keeps material changes grouped.
+    // it keeps material changes grouped. A model with nothing visible in this
+    // view costs one early return inside scene_model_draw_all.
     draw_model(pStudio, StudioModel_Studio);
     draw_model(pStudio, StudioModel_ValueBoard);
     draw_model(pStudio, StudioModel_BankerOffice);
@@ -352,7 +637,7 @@ void studio_draw(Studio *pStudio)
     draw_model(pStudio, StudioModel_CaseClosed);
     scene_model_draw_all_custom(&pStudio->models[StudioModel_CaseNumber],
                                 &pStudio->placements[StudioModel_CaseNumber],
-                                select_case_number, NULL);
+                                select_case_number, pStudio);
 
     draw_model(pStudio, StudioModel_Table);
     draw_model(pStudio, StudioModel_CaseOpen);
