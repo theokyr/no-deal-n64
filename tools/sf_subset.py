@@ -176,7 +176,7 @@ def resample(pcm, ratio):
 
 
 def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
-           resample_hz=0):
+           resample_hz=0, max_layers=0):
     chunks, info = read_riff(sf2_bytes)
     for required in (b"phdr", b"pbag", b"pgen", b"inst", b"ibag", b"igen", b"shdr", b"smpl"):
         if required not in chunks:
@@ -225,6 +225,7 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
     # is always kept.
     keep_instruments = {}
     preset_zones = {}
+    layers_dropped = [0]
     for index, keys in chosen.items():
         lo, hi = zone_span(pbag, phdr[index][24:26] and index, index + 1, 0)
         lo = struct.unpack("<HH", pbag[struct.unpack("<H", phdr[index][24:26])[0]])[0]
@@ -241,10 +242,27 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
             zones.append((bag, gen_lo, gen_hi, target))
             if target is not None:
                 keep_instruments.setdefault(target, set()).update(keys)
+
+        # A preset can stack several instruments over the same keys, and SF64
+        # starts every one of them as part of a single note -- so a two-layer
+        # patch costs two mixer voices per note, and thirty-two channels go
+        # quickly. Dropping the extra layers is the cheapest polyphony there is,
+        # and it is a listening decision: audition both.
+        if max_layers:
+            layered = [z for z in zones if z[3] is not None]
+            if len(layered) > max_layers:
+                dropped = layered[max_layers:]
+                zones = [z for z in zones if z not in dropped]
+                layers_dropped[0] += len(dropped)
         preset_zones[index] = zones
 
     # 3. Instrument zones -> samples, dropping percussion zones the music never
     # reaches. This is where a fifty-sample drum kit becomes five.
+    if max_layers:
+        referenced = {z[3] for zones in preset_zones.values() for z in zones
+                      if z[3] is not None}
+        keep_instruments = {k: v for k, v in keep_instruments.items() if k in referenced}
+
     keep_samples = set()
     instrument_zones = {}
     for index, keys in keep_instruments.items():
@@ -403,6 +421,8 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
         note = f", {resampled} resampled to {resample_hz} Hz" if resampled else ""
         if skipped_for_pitch:
             note += f", {skipped_for_pitch} left alone (short loop = its pitch)"
+        if layers_dropped[0]:
+            note += f", {layers_dropped[0]} extra layer(s) dropped"
         print(f"  presets {len(phdr) - 1} -> {len(preset_zones)}, "
               f"instruments {len(inst) - 1} -> {len(instrument_zones)}, "
               f"samples {len(shdr) - 1} -> {len(keep_samples)}{note}")
@@ -584,6 +604,10 @@ def main():
                         help="downsample every sample above HZ. SF64 streams from "
                              "ROM while a note sounds, so this buys frame time, "
                              "not just ROM")
+    parser.add_argument("--max-layers", type=int, default=0, metavar="N",
+                        help="keep at most N stacked instruments per preset. A "
+                             "layered patch costs one mixer voice per layer per "
+                             "note, so this is the cheapest polyphony available")
     parser.add_argument("--all-keys", action="store_true",
                         help="keep every key of each instrument, not only those played")
     args = parser.parse_args()
@@ -612,7 +636,8 @@ def main():
             continue
         print(f"  {os.path.basename(path)}:")
         parts.append(subset(blob, assigned[path], keep_all_keys=args.all_keys,
-                            lend_kit=path in drum_sources, resample_hz=args.resample))
+                            lend_kit=path in drum_sources, resample_hz=args.resample,
+                            max_layers=args.max_layers))
 
     if not parts:
         raise SystemExit("no bank given holds any instrument this music plays")
