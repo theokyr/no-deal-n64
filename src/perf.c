@@ -243,8 +243,12 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_BOX (PerfPart_Count + 1)    // 16:9 letterbox, 320x180
 #define SWEEP_STEP_AA_ON (PerfPart_Count + 2)  // what smoothing would cost
 #define SWEEP_STEP_NO_2D (PerfPart_Count + 3)   // not one 2D primitive all frame
-#define SWEEP_STEP_2D_RECT (PerfPart_Count + 4) // one rectangle, no font
-#define SWEEP_STEP_COUNT (PerfPart_Count + 5)
+#define SWEEP_STEP_2D_RECT (PerfPart_Count + 4)   // one rectangle, no font
+#define SWEEP_STEP_2D_SPRITE (PerfPart_Count + 5) // one textured rectangle
+#define SWEEP_STEP_2D_GLYPH2 (PerfPart_Count + 6) // two glyphs, one atlas
+#define SWEEP_STEP_2D_GLYPH_B (PerfPart_Count + 7) // one glyph, a second font
+#define SWEEP_STEP_2D_CI4 (PerfPart_Count + 8)     // a paletted sprite: a TLUT
+#define SWEEP_STEP_COUNT (PerfPart_Count + 9)
 
 typedef struct
 {
@@ -293,7 +297,31 @@ static void sweep_apply(void)
     {
         perf_part_set(PerfPart_Hud, false);
         perf.hudProbe = PerfProbe_Rect;
-        snprintf(sweep.label, sizeof(sweep.label), "2d: rect only");
+        snprintf(sweep.label, sizeof(sweep.label), "2d: rect");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_SPRITE)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_Sprite;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: sprite");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_GLYPH2)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_GlyphTwo;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: 2 glyphs");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_CI4)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_SpriteCI4;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: ci4 sprite");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_GLYPH_B)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_GlyphOther;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: glyph 2nd font");
     }
     else if (sweep.step == SWEEP_STEP_AA_ON)
     {

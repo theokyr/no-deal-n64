@@ -125,9 +125,13 @@ void perf_sweep_update(void);
 // block that uploads an atlas and ends in a sync.
 typedef enum
 {
-    PerfProbe_None = 0, // not one 2D primitive all frame
-    PerfProbe_Rect,     // one 2x2 rectangle
-    PerfProbe_Glyph     // one character, through the font path
+    PerfProbe_None = 0,  // not one 2D primitive all frame
+    PerfProbe_Rect,      // one rectangle, in fill mode
+    PerfProbe_Sprite,    // one textured rectangle from an RGBA sprite
+    PerfProbe_SpriteCI4, // the same, but paletted -- so a TLUT is loaded
+    PerfProbe_Glyph,     // one character, through rdpq_font
+    PerfProbe_GlyphTwo,  // two characters, so the fixed part shows against them
+    PerfProbe_GlyphOther // one character in a second font, a second atlas
 } PerfProbe;
 
 PerfProbe perf_hud_probe(void);

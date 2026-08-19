@@ -19,6 +19,11 @@ bool debug = false;
 // Filled by the frame loop, read by the overlay below.
 static bool usblogReady = false;
 
+// An ordinary sprite, kept only so the profiler can draw one textured rectangle
+// that has nothing to do with rdpq_font. See perf_hud_probe.
+static sprite_t *probeSprite = NULL;
+static sprite_t *probeSpriteCI4 = NULL;
+
 void game_note_usblog(bool ok)
 {
     usblogReady = ok;
@@ -74,6 +79,8 @@ void game_init()
     timer_init();
 
     game_load_fonts();
+    probeSprite = sprite_load("rom://cursor.sprite");
+    probeSpriteCI4 = sprite_load("rom://case.sprite");
 
     // Before state_create, for the same reason studio_init runs there: the
     // instrument bank outlives every screen, and reloading it on a screen
@@ -222,6 +229,28 @@ void game_draw()
         {
         case PerfProbe_Glyph:
             rdpq_text_printf(NULL, FONT_SIZE_SMALL, 2, screen_bottom_y(2), "^02.");
+            break;
+        case PerfProbe_GlyphTwo:
+            rdpq_text_printf(NULL, FONT_SIZE_SMALL, 2, screen_bottom_y(2), "^02..");
+            break;
+        case PerfProbe_GlyphOther:
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 2, screen_bottom_y(2), "^02.");
+            break;
+        case PerfProbe_Sprite:
+            if (probeSprite)
+            {
+                rdpq_sprite_blit(probeSprite, 2, screen_bottom_y(10), NULL);
+            }
+            break;
+        case PerfProbe_SpriteCI4:
+            // A paletted sprite, so the RDP is asked to load a TLUT and switch
+            // into TLUT mode -- which is what a monochrome font atlas does and
+            // an RGBA sprite does not. If this costs what a glyph costs, the
+            // font is innocent.
+            if (probeSpriteCI4)
+            {
+                rdpq_sprite_blit(probeSpriteCI4, 2, screen_bottom_y(10), NULL);
+            }
             break;
         case PerfProbe_Rect:
             rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
