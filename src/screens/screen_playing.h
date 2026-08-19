@@ -67,6 +67,7 @@ struct ScreenPlayingState
     bool dealWasAccepted;       // Flag indicating if the player accepted the banker's deal
     int bankerOfferDelay;       // Counter for delay before showing prompt
     bool noDealConfirmNeeded;   // Flag for requiring No Deal confirmation
+    int boxRevealDelay;         // Frames remaining in Phase_BoxReveal
 
     PlayingPhase currentPhase; // Current phase within the playing screen
 
