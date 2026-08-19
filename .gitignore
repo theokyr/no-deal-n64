@@ -12,3 +12,4 @@ filesystem
 *.stripped
 *.pak*.blend1
 tools/emu/runs
+__pycache__
