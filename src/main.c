@@ -2,6 +2,7 @@
 #include <libdragon.h>
 #include <rdpq.h>
 #include "game.h"
+#include "perf.h"
 #include "scene/scene.h"
 #include "audio/sound.h"
 
@@ -14,29 +15,40 @@
 
 static void report_frame_rate(void)
 {
-    static uint64_t lastTicks = 0;
     static int frames = 0;
-
     if (++frames < FRAME_REPORT_INTERVAL) return;
-
-    uint64_t now = get_ticks();
-    if (lastTicks != 0)
-    {
-        uint32_t microseconds = TICKS_TO_US(now - lastTicks) / frames;
-
-        // Which camera the number belongs to. Cameras differ by more than
-        // anything else in the game -- the banker cutaway draws three models
-        // and the wide shot draws the whole set -- so an unattributed frame
-        // time cannot answer the budget question in docs/v2-presentation.md
-        // section 3 even in principle.
-        const Studio *studio = game_studio();
-        debugf("perf: %lu us/frame (%lu.%02lu fps) camera %d\n", microseconds,
-               1000000u / microseconds, (100000000u / microseconds) % 100,
-               studio ? (int)studio->view : -1);
-        game_note_frame_time(microseconds);
-    }
-    lastTicks = now;
     frames = 0;
+
+    const PerfReport *r = perf_report();
+    if (r->frameUs == 0) return;
+
+    // Which camera the number belongs to. Cameras differ by more than
+    // anything else in the game -- the banker cutaway draws three models
+    // and the wide shot draws the whole set -- so an unattributed frame
+    // time cannot answer the budget question in docs/v2-presentation.md
+    // section 3 even in principle.
+    //
+    // The RDP figures beside it are what turns the total into an attribution:
+    // a frame whose RDP is busy for nearly all of it is fill-rate bound, and
+    // one whose RDP is idle for half of it is waiting on the RSP. Both look
+    // the same from the total alone, and for a year the total was all we had.
+    const Studio *studio = game_studio();
+    uint32_t cpu = 0;
+    for (int seg = 0; seg < PerfSeg_Count; ++seg) cpu += r->segUs[seg];
+
+    debugf("perf: %lu us/frame (%lu.%02lu fps) work %lu camera %d "
+           "rdp busy %lu pipe %lu tmem %lu cpu %lu (wait %lu upd %lu 3d %lu 2d %lu snd %lu)\n",
+           (unsigned long)r->frameUs,
+           1000000u / r->frameUs, (100000000u / r->frameUs) % 100,
+           (unsigned long)r->workUs,
+           studio ? (int)studio->view : -1,
+           (unsigned long)r->rdpBusyUs, (unsigned long)r->rdpPipeUs,
+           (unsigned long)r->rdpTmemUs, (unsigned long)cpu,
+           (unsigned long)r->segUs[PerfSeg_Wait],
+           (unsigned long)r->segUs[PerfSeg_Update],
+           (unsigned long)r->segUs[PerfSeg_Draw3D],
+           (unsigned long)r->segUs[PerfSeg_Draw2D],
+           (unsigned long)r->segUs[PerfSeg_Sound]);
 }
 
 int main(void)
@@ -70,38 +82,62 @@ int main(void)
            loop is dead time -- it can be most of a frame when the game is
            comfortably ahead of vsync -- and it is the one stretch where nothing
            was feeding the audio hardware. Everything else in the frame is
-           bounded work; this is the part whose length nobody controls. */
+           bounded work; this is the part whose length nobody controls.
+
+           The two segments are opened and closed around each other so that the
+           mixer's time is never also counted as waiting: the profiler's whole
+           value is that its parts add up to the frame. */
+        perf_begin(PerfSeg_Wait);
         while (!(disp = display_get()))
         {
+            perf_end(PerfSeg_Wait);
+            perf_begin(PerfSeg_Sound);
             sound_pump();
+            perf_end(PerfSeg_Sound);
+            perf_begin(PerfSeg_Wait);
         }
+        perf_end(PerfSeg_Wait);
+
+        perf_frame_start();
 
         /* Attach with a depth buffer: the 3D scene needs one, and the screen
            is cleared by scene_frame_begin rather than by the attach. */
         rdpq_attach(disp, display_get_zbuf());
 
+        perf_begin(PerfSeg_Update);
         game_update();
+        perf_end(PerfSeg_Update);
 
         /* The mixer is an rspq overlay, exactly like Tiny3D's microcode, and it
            only gets to run when something asks it to. One call per frame is not
            enough once the set is being drawn -- jam entries that render heavily
            bracket their draw calls the same way -- so it is pumped either side
            of the frame's expensive part rather than once at the top. */
+        perf_begin(PerfSeg_Sound);
         sound_pump();
+        perf_end(PerfSeg_Sound);
 
         game_draw();
 
+        perf_begin(PerfSeg_Sound);
         sound_pump();
+        perf_end(PerfSeg_Sound);
 
         /* Detach RDPQ and trigger the graphics display */
         rdpq_detach_show();
 
         /* RDPQ detach handles vsync, no need for wait_ms */
 
+        perf_begin(PerfSeg_Sound);
         sound_pump();
+        perf_end(PerfSeg_Sound);
 
+        perf_begin(PerfSeg_Input);
         game_update_input();
+        perf_end(PerfSeg_Input);
 
+        perf_sweep_update();
+        perf_frame_end();
         report_frame_rate();
     }
 }

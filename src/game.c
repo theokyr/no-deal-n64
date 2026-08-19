@@ -3,7 +3,9 @@
 #include <rdpq.h>      // Include RDPQ
 #include <rdpq_font.h> // Include RDPQ Font
 #include "game.h"
+#include "autoplay.h"
 #include "fonts.h"
+#include "perf.h"
 #include "scene/scene.h"
 #include "audio/sound.h"
 #include "screens/screen_settings.h"
@@ -12,13 +14,7 @@ State *state;
 bool debug = false;
 
 // Filled by the frame loop, read by the overlay below.
-static uint32_t frameMicroseconds = 0;
 static bool usblogReady = false;
-
-void game_note_frame_time(uint32_t microseconds)
-{
-    frameMicroseconds = microseconds;
-}
 
 void game_note_usblog(bool ok)
 {
@@ -67,6 +63,8 @@ void game_init()
     asset_init_compression(2);
     dfs_init(DFS_DEFAULT_LOCATION);
     rdpq_init();
+    perf_init();
+    autoplay_init();
     scene_init();
     controller_init();
     timer_init();
@@ -94,6 +92,11 @@ Studio *game_studio(void)
 {
     if (!state || !state->studioLoaded) return NULL;
     return &state->studio;
+}
+
+State *game_state(void)
+{
+    return state;
 }
 
 void game_studio_idle_update(void)
@@ -149,6 +152,7 @@ void game_draw()
 {
     // 3D first: this also clears the framebuffer, so it runs for every screen
     // whether or not that screen has any models.
+    perf_begin(PerfSeg_Draw3D);
     switch (state->currentScreen)
     {
     case ScreenMenu:
@@ -166,51 +170,55 @@ void game_draw()
         break;
     }
 
+    perf_end(PerfSeg_Draw3D);
+
     // Then the 2D pass, over the top.
+    perf_begin(PerfSeg_Draw2D);
     scene_begin_2d();
 
-    switch (state->currentScreen)
+    // The HUD is a switch of its own: it is a couple of dozen glyphs and two
+    // filled rectangles, which sounds like nothing and is a texture load per
+    // glyph. The overlay below is always drawn -- it is the thing holding the
+    // switch -- so the number it reports is the screen's own 2D and not all of
+    // the 2D on screen.
+    if (perf_part_enabled(PerfPart_Hud))
     {
-    case ScreenMenu:
-        screen_menu_draw(state->screenMenuState);
-        break;
-    case ScreenPlaying:
-        screen_playing_draw(state->screenPlayingState);
-        break;
-    case ScreenHighScores:
-        screen_high_scores_draw(state->screenHighScoresState);
-        break;
-    case ScreenSettings:
-        screen_settings_draw(state->screenSettingsState);
-        break;
-    default:
-        break;
+        switch (state->currentScreen)
+        {
+        case ScreenMenu:
+            screen_menu_draw(state->screenMenuState);
+            break;
+        case ScreenPlaying:
+            screen_playing_draw(state->screenPlayingState);
+            break;
+        case ScreenHighScores:
+            screen_high_scores_draw(state->screenHighScoresState);
+            break;
+        case ScreenSettings:
+            screen_settings_draw(state->screenSettingsState);
+            break;
+        default:
+            break;
+        }
     }
 
     if (debug)
     {
-        // What a hardware run cannot otherwise tell you. The frame time is the
-        // measured one including the wait for vsync, so a number at the refresh
-        // period means the game finished in time and a larger one means it did
-        // not -- and the refresh rate beside it is read back from the VI, so it
-        // says what PAL60 actually did rather than what it was asked to do.
-        const float refresh = display_get_refresh_rate();
-        const uint32_t period = refresh > 0.0f ? (uint32_t)(1000000.0f / refresh) : 16683;
-        const Studio *studio = game_studio();
+        perf_overlay_draw();
 
-        rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 8, 18,
-                         "^0%c%lu us  vsync %lu us  %.2f Hz  cam %d",
-                         frameMicroseconds > period + 200 ? '2' : '0',
-                         (unsigned long)frameMicroseconds, (unsigned long)period,
-                         refresh, studio ? (int)studio->view : -1);
-        rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 8, 30,
-                         "^00%s  %dv  %d Hz  usb %s  %s",
+        // What the sound layer is doing, under the profiler's own block. A
+        // hardware run cannot otherwise tell you whether the cart is listening
+        // or what the AI actually settled on, and both have sent someone after
+        // the wrong bug here.
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 8, 224,
+                         "^00%s  %dv  %d Hz  usb %s  %s  cam %d",
                          sound_available() ? "snd" : "SND OFF", SOUND_MUSIC_VOICES,
                          sound_available() ? audio_get_frequency() : 0,
                          usblogReady ? "ok" : "-",
-                         screen_settings_pal60_available() ? "PAL" : "NTSC");
-
+                         screen_settings_pal60_available() ? "PAL" : "NTSC",
+                         game_studio() ? (int)game_studio()->view : -1);
     }
+    perf_end(PerfSeg_Draw2D);
 }
 
 void game_update_input()
@@ -224,7 +232,23 @@ void game_update_input()
     if (keys.c[0].L)
     {
         debug = !debug;
+        return;
     }
+
+    // While the overlay is up it owns the D-pad and A. It is a developer tool
+    // behind the one button the game does not otherwise use, and steering it
+    // with the buttons the game is played with is what makes it usable in front
+    // of a television rather than only in an emulator.
+    if (debug)
+    {
+        perf_overlay_input(keys);
+        return;
+    }
+
+    // The demonstration player, which presses what the current beat wants so
+    // that a console session visits all six cameras without anybody holding a
+    // controller. Off unless switched on, or built with AUTOPLAY=1.
+    keys = autoplay_keys(keys);
 
     switch (state->currentScreen)
     {

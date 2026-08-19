@@ -1,0 +1,122 @@
+#ifndef PERF_H
+#define PERF_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// Where the frame goes, measured on the console that decides it.
+//
+// docs/v2-presentation.md section 3 records the one number that matters and
+// not the reason for it: a PAL console spends 27 ms on the wide grid against a
+// 20 ms budget, and "whatever is costing 27 ms is geometry, fill rate, or both"
+// was as far as reading the total could get. This module is the answer to that
+// sentence. It splits the frame three ways --
+//
+//   * CPU, by segment, from the MIPS count register;
+//   * RDP, from the four hardware counters the RCP keeps for exactly this;
+//   * and whatever is left, which is the RSP running t3d's microcode.
+//
+// -- and it lets a running ROM switch parts of the set off, so one console
+// session can attribute the cost rather than confirming the total again. Every
+// upload costs a console reset, which is the whole reason this is in the ROM
+// and not in a build flag.
+
+// The CPU-side segments of one frame, in the order main.c runs them.
+typedef enum
+{
+    PerfSeg_Wait,   // spinning on display_get, i.e. ahead of the RCP
+    PerfSeg_Sound,  // the mixer, wherever it is pumped
+    PerfSeg_Update, // game_update: rules, animation clocks, skeletons, camera
+    PerfSeg_Draw3D, // issuing the set's draw commands (not executing them)
+    PerfSeg_Draw2D, // issuing the HUD's
+    PerfSeg_Input,
+    PerfSeg_Count
+} PerfSeg;
+
+// The parts of the frame that can be switched off from the overlay. These are
+// the units the budget question is actually asked in: "what do the twenty-six
+// cases cost", not "what does draw_model cost".
+typedef enum
+{
+    PerfPart_Set,     // the studio shell: floor, walls, backdrop
+    PerfPart_Boards,  // the two value panels
+    PerfPart_Values,  // the twenty-six ladder entries on them
+    PerfPart_Cases,   // the case grid
+    PerfPart_Numbers, // the number decal on each case
+    PerfPart_Props,   // table, phone, buttons, and the menu's loose dressing
+    PerfPart_People,  // host, show models, banker
+    PerfPart_Reveal,  // the opening case, its prize and the flash
+    PerfPart_Anim,    // animation clocks and skeleton poses
+    PerfPart_Hud,     // the 2D pass
+    PerfPart_Aa,      // the RDP's coverage antialiasing
+    PerfPart_Count
+} PerfPart;
+
+void perf_init(void);
+
+// Frame boundaries. `perf_frame_start` samples the RDP counters and is called
+// once, immediately after a framebuffer is acquired; everything between two of
+// them is one frame's worth of RCP work.
+void perf_frame_start(void);
+void perf_frame_end(void);
+
+void perf_begin(PerfSeg seg);
+void perf_end(PerfSeg seg);
+
+// What the last averaging window measured. All times are microseconds per
+// frame; the RDP figures are what the RCP's own counters saw over the same
+// window, so `rdpBusyUs` against `frameUs` is the occupancy that says whether
+// the frame is RDP-bound.
+typedef struct
+{
+    uint32_t frameUs;
+    // The frame with the wait for vsync taken out: what the console actually
+    // did. Once a shot fits inside the refresh period the frame time is the
+    // refresh period and nothing else, so this is the only figure that can
+    // still tell an improvement from a coincidence.
+    uint32_t workUs;
+    uint32_t segUs[PerfSeg_Count];
+    uint32_t rdpBusyUs; // RDP not idle
+    uint32_t rdpPipeUs; // RDP pipeline busy: the fill-rate number
+    uint32_t rdpTmemUs; // RDP loading texture memory
+    bool counters;      // false where the counters read zero (some emulators)
+} PerfReport;
+
+const PerfReport *perf_report(void);
+
+// --- Switching parts of the set off ---------------------------------------
+
+bool perf_part_enabled(PerfPart part);
+const char *perf_part_name(PerfPart part);
+void perf_part_set(PerfPart part, bool on);
+void perf_part_toggle(PerfPart part);
+void perf_parts_all(bool on);
+
+// --- The sweep ------------------------------------------------------------
+//
+// Turning one thing off by hand and reading the overlay works, and it costs a
+// person a minute per part with a controller in their hands in front of a
+// television. The sweep does the same walk unattended: baseline, then each part
+// alone, measuring a fixed window of frames each and printing a table over the
+// cart's USB link at the end. One console run, every attribution.
+
+void perf_sweep_start(void);
+void perf_sweep_stop(void);
+bool perf_sweep_running(void);
+// What the sweep is doing now, for the overlay. Returns NULL when idle.
+const char *perf_sweep_label(void);
+// Advances the sweep. Called once a frame from the frame loop.
+void perf_sweep_update(void);
+
+// --- The overlay ----------------------------------------------------------
+//
+// Drawn by game_draw when the overlay is on. It owns the D-pad and A while it
+// is up: this is a developer tool behind the one button the game does not
+// otherwise use, and steering it with the buttons the game is played with is
+// what makes it usable on a console rather than only in an emulator.
+
+struct controller_data;
+void perf_overlay_draw(void);
+void perf_overlay_input(struct controller_data keys);
+
+#endif // PERF_H

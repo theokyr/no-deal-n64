@@ -1,0 +1,484 @@
+#include "perf.h"
+
+#include <libdragon.h>
+#include <rdpq.h>
+#include <string.h>
+
+#include "autoplay.h"
+#include "fonts.h"
+#include "rendering.h"
+
+// The RCP's own performance counters, at the tail of the DP command registers.
+// libdragon declares these in the deprecated <rdp.h>, which also declares an
+// entire obsolete drawing API; they are repeated here so that including this
+// module does not drag that in. Addresses from libdragon's rdp.h.
+//
+// Each is a free-running 24-bit counter clocked at the RCP's 62.5 MHz, so a
+// counter wraps every 268 ms and a per-frame delta never does. They are the
+// only measurement in this game that can see the RDP at all: the RDP runs
+// behind the CPU by an unknown amount, so timing a draw call with the count
+// register measures how long it took to *ask*, not how long it took to happen.
+#define DPC_CLOCK ((volatile uint32_t *)0xA4100010)
+#define DPC_BUSY ((volatile uint32_t *)0xA4100014)
+#define DPC_PIPE_BUSY ((volatile uint32_t *)0xA4100018)
+#define DPC_TMEM_BUSY ((volatile uint32_t *)0xA410001C)
+
+#define DPC_COUNTER_MASK 0xFFFFFFu
+// 62.5 ticks per microsecond, expressed as a fraction so the conversion stays
+// in integers: microseconds = ticks * 2 / 125.
+#define DPC_TICKS_PER_US_NUM 2
+#define DPC_TICKS_PER_US_DEN 125
+
+// How many frames each averaged report covers. Two seconds at sixty, which is
+// long enough that one expensive frame does not move the number and short
+// enough that a person turning something off sees the answer while their thumb
+// is still on the button.
+#define PERF_WINDOW_FRAMES 60
+
+typedef struct
+{
+    uint32_t segTicks[PerfSeg_Count]; // accumulated over the window
+    uint64_t segStart[PerfSeg_Count];
+    uint64_t frameStartTicks;
+    uint32_t frameTicks;
+
+    // Monotonic, so the sweep can take deltas off it the same way it does off
+    // the RDP's counters. Everything else here is windowed.
+    uint32_t waitTotalTicks;
+
+    uint32_t lastBusy, lastPipe, lastTmem;
+    uint32_t busyTicks, pipeTicks, tmemTicks;
+    bool haveCounters;
+
+    int frames;
+    PerfReport report;
+
+    uint32_t partsOff; // bitmask of PerfPart currently switched off
+    int cursor;        // which row the overlay's cursor is on
+} Perf;
+
+static Perf perf;
+
+// --- Plumbing -------------------------------------------------------------
+
+static uint32_t dpc_delta(uint32_t now, uint32_t *last)
+{
+    uint32_t delta = (now - *last) & DPC_COUNTER_MASK;
+    *last = now;
+    return delta;
+}
+
+static uint32_t dpc_to_us(uint32_t ticks, int frames)
+{
+    if (frames <= 0) return 0;
+    return (uint32_t)(((uint64_t)ticks * DPC_TICKS_PER_US_NUM) /
+                      (DPC_TICKS_PER_US_DEN * (uint64_t)frames));
+}
+
+void perf_init(void)
+{
+    memset(&perf, 0, sizeof(perf));
+    perf.lastBusy = *DPC_BUSY & DPC_COUNTER_MASK;
+    perf.lastPipe = *DPC_PIPE_BUSY & DPC_COUNTER_MASK;
+    perf.lastTmem = *DPC_TMEM_BUSY & DPC_COUNTER_MASK;
+}
+
+void perf_begin(PerfSeg seg)
+{
+    if (seg < 0 || seg >= PerfSeg_Count) return;
+    perf.segStart[seg] = get_ticks();
+}
+
+void perf_end(PerfSeg seg)
+{
+    if (seg < 0 || seg >= PerfSeg_Count) return;
+    if (perf.segStart[seg] == 0) return;
+    const uint32_t elapsed = (uint32_t)(get_ticks() - perf.segStart[seg]);
+    perf.segTicks[seg] += elapsed;
+    if (seg == PerfSeg_Wait) perf.waitTotalTicks += elapsed;
+    perf.segStart[seg] = 0;
+}
+
+static void perf_publish(void)
+{
+    PerfReport *out = &perf.report;
+    const int frames = perf.frames;
+
+    out->frameUs = (uint32_t)(TICKS_TO_US(perf.frameTicks) / frames);
+    for (int seg = 0; seg < PerfSeg_Count; ++seg)
+    {
+        out->segUs[seg] = (uint32_t)(TICKS_TO_US(perf.segTicks[seg]) / frames);
+    }
+    // The frame time is bounded below by the refresh period, so it stops
+    // saying anything the moment the game fits -- which is exactly when a
+    // change has to be judged by how much room it bought. Work is the frame
+    // with the spin on display_get taken out, and it keeps measuring past the
+    // point where the total flatlines at vsync.
+    out->workUs = out->frameUs > out->segUs[PerfSeg_Wait]
+                      ? out->frameUs - out->segUs[PerfSeg_Wait]
+                      : 0;
+    out->rdpBusyUs = dpc_to_us(perf.busyTicks, frames);
+    out->rdpPipeUs = dpc_to_us(perf.pipeTicks, frames);
+    out->rdpTmemUs = dpc_to_us(perf.tmemTicks, frames);
+    out->counters = perf.haveCounters;
+
+    perf.frameTicks = 0;
+    perf.busyTicks = perf.pipeTicks = perf.tmemTicks = 0;
+    memset(perf.segTicks, 0, sizeof(perf.segTicks));
+    perf.frames = 0;
+}
+
+void perf_frame_start(void)
+{
+    const uint64_t now = get_ticks();
+    if (perf.frameStartTicks != 0)
+    {
+        perf.frameTicks += (uint32_t)(now - perf.frameStartTicks);
+
+        // Sampled here, once, rather than around the draw calls: the RDP is
+        // still working on the previous frame when the CPU starts this one, so
+        // the only honest window is between two identical points in the loop.
+        const uint32_t busy = dpc_delta(*DPC_BUSY & DPC_COUNTER_MASK, &perf.lastBusy);
+        const uint32_t pipe = dpc_delta(*DPC_PIPE_BUSY & DPC_COUNTER_MASK, &perf.lastPipe);
+        const uint32_t tmem = dpc_delta(*DPC_TMEM_BUSY & DPC_COUNTER_MASK, &perf.lastTmem);
+        perf.busyTicks += busy;
+        perf.pipeTicks += pipe;
+        perf.tmemTicks += tmem;
+        if (busy) perf.haveCounters = true;
+
+        ++perf.frames;
+        if (perf.frames >= PERF_WINDOW_FRAMES) perf_publish();
+    }
+    perf.frameStartTicks = now;
+}
+
+void perf_frame_end(void)
+{
+    // Every segment is closed by its own perf_end; this exists so the frame
+    // loop reads symmetrically and so a segment left open by an early return
+    // cannot leak into the next frame.
+    for (int seg = 0; seg < PerfSeg_Count; ++seg) perf.segStart[seg] = 0;
+}
+
+const PerfReport *perf_report(void)
+{
+    return &perf.report;
+}
+
+// --- Parts ----------------------------------------------------------------
+
+static const char *const partNames[PerfPart_Count] = {
+    [PerfPart_Set] = "set",
+    [PerfPart_Boards] = "boards",
+    [PerfPart_Values] = "values",
+    [PerfPart_Cases] = "cases",
+    [PerfPart_Numbers] = "numbers",
+    [PerfPart_Props] = "props",
+    [PerfPart_People] = "people",
+    [PerfPart_Reveal] = "reveal",
+    [PerfPart_Anim] = "anim",
+    [PerfPart_Hud] = "hud",
+    [PerfPart_Aa] = "rdp aa",
+};
+
+bool perf_part_enabled(PerfPart part)
+{
+    if (part < 0 || part >= PerfPart_Count) return true;
+    return (perf.partsOff & (1u << part)) == 0;
+}
+
+const char *perf_part_name(PerfPart part)
+{
+    if (part < 0 || part >= PerfPart_Count) return "?";
+    return partNames[part];
+}
+
+void perf_part_set(PerfPart part, bool on)
+{
+    if (part < 0 || part >= PerfPart_Count) return;
+    if (on) perf.partsOff &= ~(1u << part);
+    else perf.partsOff |= (1u << part);
+}
+
+void perf_part_toggle(PerfPart part)
+{
+    perf_part_set(part, !perf_part_enabled(part));
+}
+
+void perf_parts_all(bool on)
+{
+    perf.partsOff = on ? 0u : ((1u << PerfPart_Count) - 1u);
+}
+
+// --- The sweep ------------------------------------------------------------
+//
+// Each step settles for a few frames -- a cut, an animation restarting or a
+// texture reload would otherwise land inside the measurement -- and then
+// measures a fixed window. The result of a step is the *difference* from the
+// baseline step, which is the number the budget question wants: not "the frame
+// costs 27 ms without the cases", but "the cases cost 4 ms".
+
+#define SWEEP_SETTLE_FRAMES 20
+#define SWEEP_MEASURE_FRAMES 60
+
+typedef struct
+{
+    bool running;
+    int step;    // -1 is the baseline, then one per PerfPart
+    int frame;   // within the step
+    uint32_t accWorkTicks;
+    uint32_t accBusy, accPipe;
+    uint32_t lastBusy, lastPipe, lastWait;
+    uint64_t lastTicks;
+
+    uint32_t baseWorkUs, baseBusyUs, basePipeUs;
+    char label[32];
+} PerfSweep;
+
+static PerfSweep sweep;
+
+static void sweep_apply(void)
+{
+    perf_parts_all(true);
+    if (sweep.step >= 0) perf_part_set((PerfPart)sweep.step, false);
+
+    if (sweep.step < 0) snprintf(sweep.label, sizeof(sweep.label), "baseline");
+    else snprintf(sweep.label, sizeof(sweep.label), "no %s",
+                  perf_part_name((PerfPart)sweep.step));
+
+    sweep.frame = 0;
+    sweep.accWorkTicks = 0;
+    sweep.accBusy = sweep.accPipe = 0;
+    sweep.lastTicks = 0;
+}
+
+void perf_sweep_start(void)
+{
+    memset(&sweep, 0, sizeof(sweep));
+    sweep.running = true;
+    sweep.step = -1;
+    sweep_apply();
+    // Work, not frame time. A step that brings the shot back inside the
+    // refresh period would otherwise report the refresh period, and every row
+    // under it would read the same -- which is what the first run of this
+    // printed, and it looked like every part of the set costing an identical
+    // 1.4 ms.
+    debugf("sweep: part            us work   delta   rdp busy  rdp pipe%s\n",
+           perf.haveCounters ? "" : "  (rdp counters dead)");
+}
+
+void perf_sweep_stop(void)
+{
+    if (!sweep.running) return;
+    sweep.running = false;
+    perf_parts_all(true);
+}
+
+bool perf_sweep_running(void)
+{
+    return sweep.running;
+}
+
+const char *perf_sweep_label(void)
+{
+    return sweep.running ? sweep.label : NULL;
+}
+
+void perf_sweep_update(void)
+{
+    if (!sweep.running) return;
+
+    const uint64_t now = get_ticks();
+    const uint32_t busy = *DPC_BUSY & DPC_COUNTER_MASK;
+    const uint32_t pipe = *DPC_PIPE_BUSY & DPC_COUNTER_MASK;
+
+    ++sweep.frame;
+    if (sweep.frame > SWEEP_SETTLE_FRAMES && sweep.lastTicks != 0)
+    {
+        const uint32_t elapsed = (uint32_t)(now - sweep.lastTicks);
+        const uint32_t waited = perf.waitTotalTicks - sweep.lastWait;
+        sweep.accWorkTicks += (elapsed > waited) ? (elapsed - waited) : 0;
+        sweep.accBusy += (busy - sweep.lastBusy) & DPC_COUNTER_MASK;
+        sweep.accPipe += (pipe - sweep.lastPipe) & DPC_COUNTER_MASK;
+    }
+    sweep.lastTicks = now;
+    sweep.lastWait = perf.waitTotalTicks;
+    sweep.lastBusy = busy;
+    sweep.lastPipe = pipe;
+
+    if (sweep.frame < SWEEP_SETTLE_FRAMES + SWEEP_MEASURE_FRAMES) return;
+
+    const uint32_t workUs = (uint32_t)(TICKS_TO_US(sweep.accWorkTicks) / SWEEP_MEASURE_FRAMES);
+    const uint32_t busyUs = dpc_to_us(sweep.accBusy, SWEEP_MEASURE_FRAMES);
+    const uint32_t pipeUs = dpc_to_us(sweep.accPipe, SWEEP_MEASURE_FRAMES);
+
+    if (sweep.step < 0)
+    {
+        sweep.baseWorkUs = workUs;
+        sweep.baseBusyUs = busyUs;
+        sweep.basePipeUs = pipeUs;
+        debugf("sweep: %-12s %8lu       -  %8lu  %8lu\n", sweep.label,
+               (unsigned long)workUs, (unsigned long)busyUs, (unsigned long)pipeUs);
+    }
+    else
+    {
+        // Signed, and printed as such: a part that costs nothing shows as noise
+        // either side of zero, which is a more honest reading than a clamped
+        // zero that looks like a measurement.
+        const int32_t delta = (int32_t)sweep.baseWorkUs - (int32_t)workUs;
+        debugf("sweep: %-12s %8lu  %+6ld  %8lu  %8lu\n", sweep.label,
+               (unsigned long)workUs, (long)delta,
+               (unsigned long)busyUs, (unsigned long)pipeUs);
+    }
+
+    ++sweep.step;
+    if (sweep.step >= PerfPart_Count)
+    {
+        debugf("sweep: done; baseline %lu us of work, vsync %lu us\n",
+               (unsigned long)sweep.baseWorkUs,
+               (unsigned long)(display_get_refresh_rate() > 0.0f
+                                   ? (uint32_t)(1000000.0f / display_get_refresh_rate())
+                                   : 0));
+        perf_sweep_stop();
+        return;
+    }
+    sweep_apply();
+}
+
+// --- The overlay ----------------------------------------------------------
+
+// The rows: the parts, then the sweep, then the demonstration player. Reading
+// a number off a television is what this is for, so the layout is two blocks of
+// fixed-width lines rather than anything cleverer.
+#define OVERLAY_ROW_SWEEP PerfPart_Count
+#define OVERLAY_ROW_AUTOPLAY (PerfPart_Count + 1)
+#define OVERLAY_ROWS (PerfPart_Count + 2)
+
+#define OVERLAY_X 8
+#define OVERLAY_TOP 16
+#define OVERLAY_LINE 10
+
+static void overlay_slab(int x0, int y0, int x1, int y1)
+{
+    rdpq_set_mode_fill(RGBA32(6, 8, 18, 0xFF));
+    rdpq_fill_rectangle(x0, y0, x1, y1);
+    rdpq_set_mode_standard();
+    rdpq_mode_zbuf(false, false);
+    rdpq_mode_alphacompare(1);
+}
+
+void perf_overlay_draw(void)
+{
+    const PerfReport *r = perf_report();
+
+    const float refresh = display_get_refresh_rate();
+    const uint32_t period = refresh > 0.0f ? (uint32_t)(1000000.0f / refresh) : 16683;
+
+    overlay_slab(0, OVERLAY_TOP - 10, SCREEN_WIDTH - 1,
+                 OVERLAY_TOP + (OVERLAY_ROWS + 4) * OVERLAY_LINE);
+
+    int y = OVERLAY_TOP;
+
+    // The headline: is the frame there, and how much of it did the RDP hold?
+    // Occupancy is the question section 3 of docs/v2-presentation.md could not
+    // answer -- a frame that is 90% RDP-busy is a fill-rate problem and one
+    // that is 30% RDP-busy is an RSP problem, and the totals look identical.
+    const uint32_t busyPercent = r->frameUs ? (r->rdpBusyUs * 100u) / r->frameUs : 0;
+    const uint32_t pipePercent = r->frameUs ? (r->rdpPipeUs * 100u) / r->frameUs : 0;
+
+    rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
+                     "^0%c%lu us  work %lu us  vsync %lu us  %.2f Hz",
+                     r->frameUs > period + 200 ? '2' : '0',
+                     (unsigned long)r->frameUs, (unsigned long)r->workUs,
+                     (unsigned long)period, refresh);
+    y += OVERLAY_LINE;
+
+    if (r->counters)
+    {
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
+                         "^00rdp busy %lu (%lu%%)  pipe %lu (%lu%%)  tmem %lu",
+                         (unsigned long)r->rdpBusyUs, (unsigned long)busyPercent,
+                         (unsigned long)r->rdpPipeUs, (unsigned long)pipePercent,
+                         (unsigned long)r->rdpTmemUs);
+    }
+    else
+    {
+        // Worth saying rather than showing zeros: an emulator that does not
+        // implement the counters is indistinguishable from an idle RDP.
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
+                         "^02rdp counters read zero (emulator?)");
+    }
+    y += OVERLAY_LINE;
+
+    // The CPU's share, and by subtraction the RSP's. `rest` is everything the
+    // frame spent that no counter here claims, which on a work-bound frame is
+    // t3d's microcode.
+    uint32_t cpu = 0;
+    for (int seg = 0; seg < PerfSeg_Count; ++seg) cpu += r->segUs[seg];
+
+    rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
+                     "^00cpu %lu = wait %lu snd %lu upd %lu 3d %lu 2d %lu in %lu",
+                     (unsigned long)cpu,
+                     (unsigned long)r->segUs[PerfSeg_Wait],
+                     (unsigned long)r->segUs[PerfSeg_Sound],
+                     (unsigned long)r->segUs[PerfSeg_Update],
+                     (unsigned long)r->segUs[PerfSeg_Draw3D],
+                     (unsigned long)r->segUs[PerfSeg_Draw2D],
+                     (unsigned long)r->segUs[PerfSeg_Input]);
+    y += OVERLAY_LINE + 2;
+
+    for (int row = 0; row < OVERLAY_ROWS; ++row)
+    {
+        const bool selected = (row == perf.cursor);
+        const int x = OVERLAY_X + (row % 2) * 150;
+        const int rowY = y + (row / 2) * OVERLAY_LINE;
+
+        if (row == OVERLAY_ROW_SWEEP)
+        {
+            rdpq_text_printf(NULL, FONT_SIZE_SMALL, x, rowY, "%s%s%s",
+                             selected ? "^01" : "^00", selected ? ">" : " ",
+                             perf_sweep_running() ? perf_sweep_label() : "SWEEP (A)");
+            continue;
+        }
+
+        if (row == OVERLAY_ROW_AUTOPLAY)
+        {
+            rdpq_text_printf(NULL, FONT_SIZE_SMALL, x, rowY, "%s%sdemo     %s",
+                             selected ? "^01" : (autoplay_enabled() ? "^00" : "^02"),
+                             selected ? ">" : " ",
+                             autoplay_enabled() ? "on" : "off");
+            continue;
+        }
+
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, x, rowY, "%s%s%-8s %s",
+                         selected ? "^01" : (perf_part_enabled((PerfPart)row) ? "^00" : "^02"),
+                         selected ? ">" : " ",
+                         perf_part_name((PerfPart)row),
+                         perf_part_enabled((PerfPart)row) ? "on" : "OFF");
+    }
+}
+
+void perf_overlay_input(struct controller_data keys)
+{
+    if (keys.c[0].up && perf.cursor > 0) --perf.cursor;
+    if (keys.c[0].down && perf.cursor < OVERLAY_ROWS - 1) ++perf.cursor;
+
+    if (!keys.c[0].A) return;
+
+    if (perf.cursor == OVERLAY_ROW_SWEEP)
+    {
+        if (perf_sweep_running()) perf_sweep_stop();
+        else perf_sweep_start();
+        return;
+    }
+
+    if (perf.cursor == OVERLAY_ROW_AUTOPLAY)
+    {
+        autoplay_set(!autoplay_enabled());
+        return;
+    }
+
+    // Toggling by hand cancels a sweep rather than fighting it for the mask.
+    perf_sweep_stop();
+    perf_part_toggle((PerfPart)perf.cursor);
+}

@@ -32,8 +32,11 @@ void game_studio_idle_draw(void);
 // and on a television in a living room it goes nowhere -- which is exactly
 // where the questions worth asking are ("is the frame rate there?", "did PAL60
 // take?"), and exactly where they were being answered by eye.
-void game_note_frame_time(uint32_t microseconds);
 void game_note_usblog(bool ok);
+
+// The live state, for the demonstration player in src/autoplay.c, which has to
+// read which beat the game is on to know what to press.
+State *game_state(void);
 
 void game_destroy_current_screen();
 void game_update();

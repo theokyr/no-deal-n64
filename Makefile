@@ -59,6 +59,28 @@ endif # N64_REQUIRED
 SRC_DIR := src
 BUILD_DIR := build
 
+# A ROM that plays itself. Every performance question in this game is
+# per-camera and reaching all six means playing a whole game, so
+# `make AUTOPLAY=1` builds a ROM that does that from boot -- which is what a
+# console session with a notebook and a stopwatch was before. It is also a
+# runtime switch on the L overlay, so a normal build can turn it on; the flag
+# only decides what the ROM does when it is switched on and left alone.
+AUTOPLAY ?= 0
+SWEEP ?= 0
+CFLAGS += -DNODEAL_AUTOPLAY=$(AUTOPLAY) -DNODEAL_AUTOSWEEP=$(SWEEP)
+
+# Changing a make variable rebuilds nothing, so the flag is recorded in a file
+# and the object that reads it depends on that file. Without this, `make
+# AUTOPLAY=1` after a normal build relinks the previous autoplay.o and produces
+# a ROM that does not play itself -- which looks exactly like a broken
+# autoplayer, and cost one emulator run to find out that it is not.
+AUTOPLAY_STAMP := $(BUILD_DIR)/autoplay-$(AUTOPLAY)-$(SWEEP).stamp
+$(AUTOPLAY_STAMP):
+	@mkdir -p $(dir $@)
+	@rm -f $(BUILD_DIR)/autoplay-*.stamp
+	@touch $@
+$(BUILD_DIR)/autoplay.o: $(AUTOPLAY_STAMP)
+
 # Find all source files recursively
 SRC := $(shell find $(SRC_DIR) -name "*.c")
 # Create list of object files
