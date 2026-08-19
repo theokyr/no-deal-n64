@@ -121,8 +121,11 @@ void sound_init(void)
 
     heap_stats_t after;
     sys_get_heap_stats(&after);
-    debugf("sound: ready, %d bytes of RDRAM, %d voices, warmup %lu ms\n",
-           after.used - before.used, SOUND_MUSIC_VOICES,
+    // The requested rate and the achieved one are not the same number. The AI
+    // divides the video clock, so it can only land on certain frequencies, and
+    // an emulator paced by its own audio device cares about the difference.
+    debugf("sound: ready, %d bytes of RDRAM, %d voices, AI %d Hz, warmup %lu ms\n",
+           after.used - before.used, SOUND_MUSIC_VOICES, audio_get_frequency(),
            sound.warmup ? mid64player_get_duration_ms(sound.warmup) : 0);
 }
 

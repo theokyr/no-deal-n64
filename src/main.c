@@ -46,6 +46,14 @@ int main(void)
     // On real hardware without an IS-Viewer this is a no-op.
     debug_init_isviewer();
 
+    // The same output over a flashcart's USB link (EverDrive64 X7, 64drive), so
+    // a hardware run answers the same questions an emulator run does instead of
+    // being judged by eye. That matters more than usual here: every performance
+    // number this game has is an emulated one, and the per-camera frame times
+    // and the sound layer's own report are exactly what hardware is being asked
+    // about. Harmless where there is no cart to talk to.
+    debug_init_usblog();
+
     game_init();
 
     while (1)
