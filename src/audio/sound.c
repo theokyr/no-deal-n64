@@ -1,5 +1,6 @@
 #include <libdragon.h>
 #include "sound.h"
+#include "../expansion.h"
 
 // The instrument bank every musical cue plays through. It is assembled from
 // three SoundFonts by `make bank` and trimmed to the instruments the sequences
@@ -51,19 +52,30 @@ static const char *const stingCues[SoundSting_Count] = {
 
 // The one-shot bank.
 //
-// Everything streams, which is not the choice frame time would make. Preloading
-// (WAV64_STREAMING_NONE) avoids the per-voice DMA that makes SF64 expensive --
-// see docs/v2-audio.md section 10 -- and was what this did first. It asserts:
-// libdragon's preload path invalidates a cache line range and requires both
-// address and length to be sixteen-byte aligned (wav64.c:246, asserting in
-// data_cache_hit_invalidate), and the buffer length follows from the sample
-// count, so an arbitrary recording fails.
+// These stream from ROM by default and are held in RDRAM when an Expansion Pak
+// is present, which is the one place in this game where four extra megabytes
+// buy anything (see src/expansion.h). It matters most for the two loops:
+// SoundLoop_Room sounds from boot until the console is switched off, so
+// streamed it is a voice reading off the cartridge for the entire run of the
+// game. All twelve waveforms together are about 130 KB.
 //
-// Our own samples could be padded to suit. A replacement dropped into
-// assets/sfx/ by somebody who has never read this comment could not, and it
-// would fail as a boot-time assertion in an unrelated file rather than as
-// anything about their WAV. Streaming costs microseconds; that costs an
-// afternoon.
+// Preloading used to be unsafe and the comment here used to say so at length:
+// libdragon's preload path invalidates a cache-line range and requires the
+// address and the length to be sixteen-byte aligned, and the length followed
+// from the sample count, so an arbitrary recording could fail as a boot-time
+// assertion in an unrelated file. That is fixed upstream -- every size in
+// wav64.c's allocation is now ROUND_UP(..., 16), including the preloaded
+// samples -- so the hazard is gone and the note is kept only so that nobody
+// re-derives the old conclusion from the old libdragon.
+//
+// VADPCM preloads stay compressed in RDRAM rather than being expanded, so this
+// costs about what the files cost on the cartridge.
+static wav64_loadparms_t *sound_load_parms(void)
+{
+    static wav64_loadparms_t preload = {.streaming_mode = WAV64_STREAMING_NONE};
+    return expansion_present() ? &preload : NULL;
+}
+
 static const char *const effects[SoundFx_Count] = {
     [SoundFx_None] = NULL,
     [SoundFx_Tick] = "rom:/tick.wav64",
@@ -244,13 +256,13 @@ void sound_init(void)
     for (int fx = SoundFx_None + 1; fx < SoundFx_Count; ++fx)
     {
         if (!effects[fx]) continue;
-        sound.effect[fx] = wav64_load(effects[fx], NULL);
+        sound.effect[fx] = wav64_load(effects[fx], sound_load_parms());
         if (!sound.effect[fx]) debugf("sound: missing %s\n", effects[fx]);
     }
 
     for (int id = 0; id < SoundLoop_Count; ++id)
     {
-        sound.loop[id] = wav64_load(loops[id].path, NULL);
+        sound.loop[id] = wav64_load(loops[id].path, sound_load_parms());
         if (!sound.loop[id]) debugf("sound: missing %s\n", loops[id].path);
         else wav64_set_loop(sound.loop[id], true);
     }
@@ -265,9 +277,11 @@ void sound_init(void)
     // The requested rate and the achieved one are not the same number. The AI
     // divides the video clock, so it can only land on certain frequencies, and
     // an emulator paced by its own audio device cares about the difference.
-    debugf("sound: ready, %d bytes of RDRAM, %d music voices, %d sfx, AI %d Hz\n",
+    debugf("sound: ready, %d bytes of RDRAM, %d music voices, %d sfx, AI %d Hz, "
+           "effects %s\n",
            after.used - before.used, SOUND_MUSIC_VOICES, SOUND_SFX_VOICES,
-           audio_get_frequency());
+           audio_get_frequency(),
+           expansion_present() ? "in RDRAM" : "streamed from ROM");
 }
 
 void sound_close(void)

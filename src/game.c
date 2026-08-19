@@ -6,6 +6,7 @@
 #include "autoplay.h"
 #include "fonts.h"
 #include "rendering.h"
+#include "expansion.h"
 #include "perf.h"
 #include "video.h"
 #include "scene/scene.h"
@@ -77,6 +78,7 @@ void game_init()
     // Before state_create, for the same reason studio_init runs there: the
     // instrument bank outlives every screen, and reloading it on a screen
     // change would throw away a few hundred kilobytes of streaming setup.
+    expansion_report("boot");
     sound_init();
     // Studio tone, from boot until the console is switched off. A game show is
     // filmed in a room with people in it, and the silence between cues is the
@@ -84,6 +86,7 @@ void game_init()
     sound_loop(SoundLoop_Room, true);
 
     state = state_create();
+    expansion_report("loaded");
 }
 
 void game_change_screen(Screen pScreen)

@@ -161,13 +161,23 @@ $(FS_DIR)/%.sf64: $(MUSIC_DIR)/%.sf2
 	@echo "    [SF64] $@"
 	$(N64_AUDIOCONV) -o $(FS_DIR) "$<"
 
-# VADPCM (--wav-compress 1) is audioconv64's default and the jam corpus's
-# near-universal choice: about 3.5:1, decoded on the RSP, and seekable. Mono
-# and 22050 Hz because an SFX is played through a television.
+# VADPCM is audioconv64's default and the jam corpus's near-universal choice:
+# about 3.5:1, decoded on the RSP, and seekable. Mono and 22050 Hz because an
+# SFX is played through a television.
+#
+# Huffman is switched off, which audioconv64 leaves on for wav64 by default. It
+# is a second layer of compression on top of VADPCM and it costs two things
+# that matter more here than the ROM it saves. It has to be undone on the CPU
+# before the RSP sees the samples. And libdragon's preload path runs the
+# Huffman decoder over a scratch buffer and then invalidates the cache for the
+# *unpadded* file length, which asserts -- so a Huffman wav64 cannot be
+# preloaded at all, which is exactly what the Expansion Pak support in
+# src/expansion.h wants to do with these.
 $(FS_DIR)/%.wav64: $(SFX_DIR)/%.wav
 	@mkdir -p $(dir $@)
 	@echo "    [WAV64] $@"
-	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 1 -o $(FS_DIR) "$<"
+	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 \
+		--wav-compress vadpcm,huffman=false -o $(FS_DIR) "$<"
 
 # Three fonts, each converted at the size it was drawn for.
 #
