@@ -1,0 +1,678 @@
+# v2: giving No Deal a sound
+
+Design document for the audio side of v2. The game currently makes **no sound at
+all** — there is no `audio_init`, no mixer, no asset, and no hit for
+`audio|mixer|wav64|xm64|sound|sfx|music` anywhere under `src/`. This is the plan
+for that, in the same shape as `docs/v2-presentation.md`: decisions with the
+evidence attached, numbers with their source named, and guesses labelled as
+guesses.
+
+Two things are already true when you read this, and the rest of the document is
+written on top of them:
+
+- The **authoring pipeline is built and verified end to end.** `make songs`
+  merges Ableton's per-part MIDI exports; `make` converts them to MID64 and
+  packs them into the ROM. Two real cues are in the tree.
+- The **engine decision is settled by what libdragon ships**, and it is not what
+  this document was originally going to say. See section 1.
+
+---
+
+## 1. The music engine: MID64 + SF64, not a tracker
+
+**Decision: author music as Standard MIDI, play it through libdragon's
+SoundFont2 synthesiser. No tracker module, no MIDI→XM conversion step.**
+
+The starting instinct was a small soundfont plus hand-written MIDI turned into a
+MOD or XM. That instinct is right about everything except the last step, because
+`audioconv64` in the installed toolchain converts **five** formats, not three:
+
+```
+   * WAV/MP3 => WAV64 (Waveforms)
+   * XM  => XM64  (MilkyTracker, OpenMPT)
+   * YM  => YM64  (Arkos Tracker II)
+   * SF2 => SF64  (SoundFont 2)
+   * MID => MID64 (Standard MIDI File)
+```
+<sub>`audioconv64 --help`, `/home/theo/.local/n64_inst/bin/audioconv64`</sub>
+
+libdragon `preview` ships a complete MIDI stack behind those last two rows:
+`mid64.h` (a Standard MIDI File player with sample-accurate dispatch),
+`sf64.h` (a SoundFont2 bank, streamed from ROM), `sf64_synth.h` (a polyphonic
+synth with GM1 semantics, velocity layers, pitch bend, sustain, CC7/CC10/CC11,
+and voice stealing), and `midi_target.h` (the vtable that joins them). Playback
+is three calls:
+
+```c
+sf64_bank_t   *bank  = sf64_load("rom:/nodeal.sf64");
+sf64_synth_t  *synth = sf64_synth_create(bank);
+sf64_synth_set_channels(synth, 0, MUSIC_VOICES, MIXER_PRIORITY_MUSIC);
+
+mid64player_t *song = mid64player_load("rom:/menu_main.mid64");
+mid64player_set_loop(song, true);
+mid64player_play(song, sf64_synth_midi_target(synth));
+```
+
+So the thing the tracker route was a workaround *for* — "get hand-written MIDI
+onto the console" — is a first-party feature. The conversion step that worried
+us (there is no MIDI→XM converter on this machine, and Ableton cannot export a
+module) does not need to exist.
+
+**Verified end to end, with the real material (2026-08-19).** The menu theme
+exported from Ableton, merged by `tools/mid_merge.py`, converted by
+`audioconv64`:
+
+| | menu_warmup | menu_main |
+|---|---|---|
+| parts | 2 | 4 |
+| bars @ 150 BPM | 1 | 16 |
+| duration reported by the converter | 1600 ms | 25600 ms |
+| note-ons | 13 | 758 |
+| **MID64 in the ROM** | **149 bytes** | **2,477 bytes** |
+
+Twenty-six seconds of four-part music for two and a half kilobytes. That is the
+whole argument in one row, and it is a measurement, not an estimate.
+
+### Why this beats the alternatives
+
+| | ROM per song | ROM for instruments | Authored in |
+|---|---|---|---|
+| **MID64 + SF64** | ~0.1 KB/bar | one shared bank, paid once | Ableton (as-is) |
+| XM64 | 144–149 KiB *including* its own samples | per module, not shared | MilkyTracker/OpenMPT |
+| Streamed wav64 | 5.5–44 KiB **per second** | n/a | any DAW |
+
+The XM64 figures are two real jam modules converted with the installed tool:
+`Menus.xm` (N64brew 2024) → 147,632 bytes, 48 KiB streaming RAM across 4
+channels; `fishwish.xm` (moonfish, 2025) → ~149 KiB ROM, 40 KiB RAM across 8
+channels. A tracker module carries its own samples, so every song pays for its
+own instruments and two songs sharing a piano ship it twice. The SF64 bank is
+shared by every cue in the game.
+
+The streamed figures are measured on ~55.8 s of real rendered music, not on a
+test tone: VADPCM 2,444,667 B (~44 KiB/s), ULC 303,541 B (~5.5 KiB/s), Opus
+566,120 B (~10.1 KiB/s). ULC and Opus are perceptual and strongly
+content-dependent — the same pipeline on a pure sine gave 1.4 KiB/s — so treat
+those two as ranges. Either way, streaming costs per *second*; a sequence costs
+per *bar* and a looping sequence costs nothing extra to loop.
+
+### The honest counterweight
+
+**No shipped N64 game in either reference corpus uses MID64 or SF64.** Across
+the 2024 jam (21 minigames) and the 2025 jam (7 entries), every game with music
+uses XM64 or a streamed wav64, and a repo-wide search finds zero `.mid`, `.sf2`,
+`.mid64` or `.sf64` assets. The only working example anywhere on this machine is
+libdragon's own `examples/audioplayer`.
+
+That is a real gap in prior art and it should be read as a risk, not dismissed.
+It is most likely explained by novelty — the SF64/MID64 headers carry 2026
+dates and the jam entries predate them — but "most likely" is doing work in that
+sentence. Concretely, it means we are the ones who will find the bugs.
+
+The mitigation is that the fallback is cheap and known: XM64 is fully present,
+field-proven by seventeen shipped games, and swapping to it changes the asset
+pipeline and about thirty lines of C, not the cue sheet, not the channel budget,
+and not the sound design below.
+
+**What would change the decision:** if the music leans on filter sweeps or LFO
+vibrato (see the trap in section 8), or if polyphony genuinely needs more than
+about sixteen voices, XM64's cheaper per-note channel model becomes the better
+buy.
+
+---
+
+## 2. The SFX engine: one small bank, played at many pitches
+
+**Decision: one-shot `wav64` samples, resident in RAM, played through a small
+round-robin channel pool, with pitch and volume varied per play.**
+
+This is the Mario 64 approach and libdragon supports it directly:
+
+```c
+void mixer_ch_play(int ch, waveform_t *wave);
+void mixer_ch_set_freq(int ch, float frequency);   // after mixer_ch_play
+void mixer_ch_set_freq_ramp(int ch, float frequency, int duration, ...);
+void mixer_ch_set_vol_pan(int ch, float vol, float pan);
+```
+<sub>`mixer.h:333,348,372,255`</sub>
+
+It is not theoretical. Four independent shipped games do exactly this:
+
+- **`boss_fight`** (N64brew 2024, by Tiny3D's own author) is the closest match to
+  what we want. It loads each sample once with
+  `parms.streaming_mode = WAV64_STREAMING_NONE` (fully resident, no streaming
+  overhead), keeps four polyphonic instances of each so a sample can overlap
+  itself, and randomises pitch per play:
+  `mixer_ch_set_freq(ch, instance.wave->wave.frequency - var)`.
+- **`phazer64`** pitches jumps at `rngf(0.5, 1.0)` of base rate and gives each
+  dialogue speaker a different "typewriter" blip multiplier at `rngf(0.95, 1.05)`
+  — one sample, many characters.
+- **`Junkrunner64`** runs a full Doppler model, continuously recomputing
+  `mixer_ch_set_freq` from relative velocity.
+- **`hydraharmonics`** varies pitch per play from one shared sample.
+
+Pitch is the cheapest variation there is: it costs no ROM, no RAM, and no
+authoring. A single sharp transient played at four pitches is four sounds.
+
+### The bank
+
+Twelve samples, all mono, all short, covering roughly thirty cues:
+
+| Sample | Character | Serves |
+|---|---|---|
+| `tick` | 20 ms dry click | cursor move (3 pitches), board toggle |
+| `blip` | 60 ms bright tone | confirm, tentative pick, cancel |
+| `thunk` | 80 ms low wood | back, invalid (two hits, low) |
+| `latch` | 120 ms metal snap | case unlatched, button dome press |
+| `hinge` | 400 ms sweep | lid falling, board slide |
+| `pop` | 200 ms bright burst | prize emerging behind the flash |
+| `strike` | 150 ms dull hit | a value struck off the board |
+| `ring` | 1 s loop | the banker's telephone |
+| `room` | 4 s loop | studio tone, crowd murmur under everything |
+| `gasp` | 900 ms | crowd reaction, bad reveal |
+| `cheer` | 1.4 s | crowd reaction, good reveal |
+| `applause` | 3 s loop | the ending |
+
+**Budget, from a verified constant, not an estimate.** VADPCM stores 16 samples
+per frame in `2*bits + 1` bytes; at the default 4 bits that is 9 bytes per 16
+samples = **0.5625 bytes per sample**, a 3.56:1 ratio against 16-bit PCM
+(`mixer_internal.h:52-55`). So at 22050 Hz mono:
+
+| Duration | ROM |
+|---|---|
+| 100 ms | 1.2 KB |
+| 500 ms | 6.1 KB |
+| 1 s | 12.1 KB |
+| 4 s | 48.5 KB |
+
+The twelve above come to roughly **160 KB**, dominated by the three long loops.
+For calibration, the 2024 jam's entire shared SFX bank — sixteen sounds used by
+twenty-one games — is 381,644 bytes at the same settings.
+
+The three crowd sounds are the ones that cannot be faked with pitch, and they are
+also more than half the budget. If ROM ever matters, `room` and `applause`
+shorten before anything else does.
+
+---
+
+## 3. Channel budget
+
+Thirty-two channels, hard (`MIXER_MAX_CHANNELS`, `mixer.h:59`), and **everything
+shares them**: MIDI polyphony, SFX voices, loops. This is the one genuinely
+scarce resource in the system and it wants deciding up front, not discovering.
+
+| Channels | Owner | Why |
+|---|---:|---|
+| 0–15 | music synth (16 voices) | `mid64player` via `sf64_synth` |
+| 16–21 | sting synth (6 voices) | short musical cues, second synth, same bank |
+| 22 | `room` | ambience loop, always on |
+| 23 | `ring` | the telephone, level-driven |
+| 24–30 | SFX pool (7 voices) | round-robin, skipping any still playing |
+| 31 | — | left free; see the stereo trap in section 8 |
+
+libdragon's own example reserves 24 of 32 for MIDI polyphony. Sixteen is chosen
+here instead because a game-show arrangement is four to six parts, not an
+orchestra, and because seven free SFX voices matter more than voices seventeen
+through twenty-four ever will. Both numbers are one `#define`.
+
+**Two synths, one bank.** `sf64_synth_create` borrows the bank rather than owning
+it, so a second synth on its own channel range can play stings over the music
+without either sending program changes into the other's MIDI channels. This is
+the one part of the design not demonstrated by any example on this machine and
+is flagged accordingly in section 10.
+
+**Priorities.** `MIXER_PRIORITY_MUSIC` is 192 and `MIXER_PRIORITY_SFX` is 64
+(`mixer.h:64-66`), so if the pool is ever oversubscribed the mixer steals the
+sound effect and not the music. That is the right way round.
+
+**Volume.** `mixer_set_vol` is a single global scalar — there is no music bus and
+no SFX bus. Independent sliders mean tracking two multipliers ourselves and
+applying them with `mixer_ch_set_vol` per channel group. That is exactly why the
+groups above are contiguous ranges.
+
+---
+
+## 4. The cue sheet
+
+Every cue, what fires it, and where that code already is. Frame counts are the
+constants the game already uses (`screen_playing.c:14-21`); at 60 fps, 150
+frames is two and a half seconds.
+
+### Global
+
+| Cue | Trigger | Site |
+|---|---|---|
+| `SFX_CURSOR` | D-pad, grid cursor actually moved | `view_starting_box_selection.c:39-54` |
+| `SFX_CURSOR` | D-pad, menu list | `screen_menu.c:110-134` |
+| `SFX_CONFIRM` | A / Start accepted | `screen_menu.c:136-155` |
+| `SFX_BACK` | B | `screen_high_scores.c:41-46`, `screen_settings.c:41-46` |
+| `SFX_INVALID` | a rules call returned `false` | **no site yet** — see below |
+| `SFX_BOARD` | prize board shown/hidden | `screen_playing.c:519-526` |
+
+### Menu
+
+| Cue | Trigger |
+|---|---|
+| `MUS_WARMUP` → `MUS_MENU` | entering the menu; warmup plays once, then the theme loops |
+| `AMB_ROOM` | starts with the set and never stops |
+
+### Choosing your case
+
+| Cue | Trigger | Site |
+|---|---|---|
+| `SFX_PICK` | A sets `pendingBoxIndex` | `view_starting_box_selection.c:71-82` |
+| `STING_COMMIT` + `CROWD_CHEER` | Start, `nodeal_choose_player_box` returned true | `screen_playing.c:536-546` |
+| `MUS_BOARD` | starts as `View_OpeningBoxes` is entered | `screen_playing.c:73-100` |
+
+### Opening a case
+
+| Cue | Trigger | Site |
+|---|---|---|
+| `SFX_LATCH` | A, `nodeal_open_box` returned true | `view_playing.c:39-54` |
+| `SFX_HINGE` | entering `View_BoxReveal` | `screen_playing.c:87-89` |
+| `SFX_POP` | `revealProgress` crosses the flash threshold | `screen_playing.c:216-227` |
+| `STING_REVEAL_*` | same moment, tier chosen by prize value | below |
+| `SFX_STRIKE` + crowd | the value goes dark on the board | with the sting |
+
+**The reveal sting is inverted, and this is the most important sound-design
+decision in the game.** In Deal or No Deal, opening a case is *bad* when it holds
+a lot of money — that money is now gone from the board. A naive "big number =
+triumphant fanfare" gets the emotion exactly backwards. The ladder is
+`1, 5, 10, 50, 100, 200, 500, 750, 1000, 5000, 10000, 25000, 50000, 75000,
+100000, 200000, 300000, 400000, 500000, 750000, 1000000` plus the joke `1337`,
+with four trash boxes (`nodeal.c:8-22`). Five tiers:
+
+| Tier | Value | Sound | Crowd |
+|---|---|---|---|
+| junk | `trashName != NULL` | comic two-note fall | laugh |
+| good | ≤ 1,000, and 1337 | bright rising figure | cheer |
+| fine | 5,000 – 75,000 | neutral, one chord | murmur |
+| bad | 100,000 – 750,000 | low brass, falling | gasp |
+| disaster | 1,000,000 | the big one, held | long gasp |
+
+The prize is readable at `view_playing.c:51`, the instant `revealedBoxIndex` is
+set — one beat *before* the reveal is even entered, which is more than enough
+lead time to pick the sting.
+
+`game->round` is available too (`view_playing.c:17-26`), so `MUS_BOARD` can climb
+as the rounds shorten: six cases in round one, one case by round six.
+
+### The banker
+
+| Cue | Trigger | Site |
+|---|---|---|
+| `SFX_RING` | **level**, while `dressing.phoneRinging` | `screen_playing.c:314-315` |
+| `STING_BANKER` | entering the cutaway, over 150 frames | `screen_playing.c:334-351` |
+| `SFX_RING` stop + `SFX_LATCH` | `bankerOfferDelay` reaches 0, or skipped | `screen_playing.c:574-582` |
+| `STING_OFFER` | the number lands | `screen_playing.c:364-366` |
+| `MUS_OFFER` | the decision bed, under the buttons | on entering the offer |
+
+The phone is the one cue that is genuinely *level*-shaped rather than
+edge-shaped, and the set already treats it that way: `phoneRinging` is recomputed
+from scratch every frame and `studio_update` polls it. Audio should mirror that
+exactly — keep the loop playing while the flag is true, stop it the first frame
+it is false — rather than inventing an event.
+
+### Deal or no deal
+
+| Cue | Trigger | Site |
+|---|---|---|
+| `SFX_LATCH` (low) | either dome pressed, held 18 frames | `screen_playing.c:600-613` |
+| `SFX_BLIP` | first B arms the confirmation | `screen_playing.c:609-613` |
+| `STING_NODEAL` + crowd | second B, `nodeal_reject_deal` true | `screen_playing.c:584-594` |
+| `SFX_THUNK` | A/Start cancels the arming | `screen_playing.c:595-598` |
+| `STING_DEAL` | Start, `nodeal_accept_deal` true | `screen_playing.c:600-608` |
+
+### The ending
+
+| Cue | Trigger | Site |
+|---|---|---|
+| `MUS_FINAL` | entering `View_FinalBoxReveal`, 120 frames | `screen_playing.c:94-96` |
+| `SFX_HINGE` / `SFX_POP` | reused, on the player's own case | `screen_playing.c:231-238` |
+| `STING_WIN` / `STING_LOSE` | `View_GameOver`, by `game->outcome` | `screen_playing.c:470-498` |
+| `SFX_APPLAUSE` | with the host's `Clap` pose | `screen_playing.c:299-311` |
+
+**`View_FinalBoxReveal` does not always play.** Accepting the deal jumps straight
+to `View_GameOver` (`screen_playing.c:606`), so nothing may assume the final
+reveal happened.
+
+### Cues with no site yet
+
+`SFX_INVALID` has nowhere to attach. `nodeal_open_box` and
+`nodeal_choose_player_box` both return `bool` and both call sites check them with
+a bare `if` and no `else` — a rejected action is currently silent by
+construction. Adding the sound means adding those two `else` branches. That is a
+legitimate small change to make, not a reason to drop the cue.
+
+---
+
+## 5. How the sound layer attaches to the game
+
+`src/logic/` must never include libdragon, so the audio layer lives entirely on
+the presentation side, exactly like the renderer. But it should **not** copy
+`StudioDressing` wholesale, and that is worth explaining because the reflex is to
+copy it.
+
+`StudioDressing` works by being re-derived from scratch every frame and *read*
+rather than reacted to, which is what makes a skipped beat harmless. That is
+perfect for level-shaped state and wrong for one-shots — and `studio.c` proves it,
+because it has to hand-roll edge detection against remembered fields to get a
+one-shot back out:
+
+```c
+const int opening = revealing ? dressing->revealCase : -1;
+if (opening != pStudio->openingCase) { ... scene_anim_rewind(&pStudio->caseOpen); }
+```
+<sub>`studio.c:958-966`</sub>
+
+Routing sound through a re-derived struct would relocate that problem, not solve
+it. So: **two hooks, matched to the two shapes.**
+
+- **One-shots are edge-triggered** by an `audio_play(SFX_LATCH)` call dropped at
+  the site that already does the one-shot work — the `nodeal_*` return-value
+  check, the button press, the `screen_playing_change_view` case. These are the
+  sites listed in section 4.
+- **Loops are level-driven** by fields on a small `AudioDressing`, filled beside
+  `screen_playing_dress` and read once a frame: `phoneRinging`, `roomTone`,
+  `musicCue`. The audio layer diffs them itself, in one place.
+
+### Where the code goes
+
+`audio_init` must precede `mixer_init` (asserted in `mixer.c:334`), and both
+belong in `game_init` (`game.c:47-61`) beside the other one-time bring-up, before
+`state_create()` — which is also where `studio_init` already runs, for the same
+reason: the set and the sound bank both outlive every screen.
+
+```c
+audio_init(44100, AUDIO_DEFAULT_LATENCY);
+mixer_init(32);
+```
+
+The per-frame poll goes in `main.c`'s loop — and **once is not enough**, which is
+the single most likely way to ship this with crackling audio. See section 8.
+
+### Settings
+
+`ScreenSettingsState` is an empty struct today. Volume and mute are the first
+real thing it would hold, copying `ScreenMenuState`'s cursor pattern. Note there
+is **no persistence anywhere in the codebase** — no EEPROM, no controller pak —
+so "remember my volume" is unbuilt infrastructure, not an audio-layer change.
+
+---
+
+## 6. Authoring
+
+### Music
+
+```
+assets/music/
+  <song>/            per-part MIDI, exported from Ableton   (committed source)
+    1_bass.mid
+    2_guitar.mid
+    ...
+    bpm.txt          the tempo, one number
+  <song>.mid         merged Type-1 SMF                      (committed build input)
+  nodeal.sf2         the instrument bank                    (committed source)
+  banks/             candidates being auditioned            (gitignored)
+```
+
+`make songs` regenerates every `<song>.mid`; `make` converts to `.mid64`/`.sf64`.
+This mirrors the model pipeline exactly — `.blend` source, `.glb` build input,
+both committed, so an ordinary build needs neither Blender nor Python.
+
+**Three things `tools/mid_merge.py` exists to fix**, each of which silently
+breaks the ROM otherwise:
+
+1. **Ableton's clip export writes no tempo.** Every file is format 0, PPQN 96,
+   and carries no Set Tempo event. `mid_convert` keeps Set Tempo and drops every
+   other meta event, so a merged file without one plays at the MID64 default
+   rather than at 150 BPM. The tempo comes from `bpm.txt`.
+2. **Every part is on MIDI channel 0.** Stacked as-is they would share one
+   program and one pitch bend. Parts are assigned channels in filename order —
+   which is why the menu theme's parts are numbered `1_bass`, `2_guitar`, and so
+   on.
+3. **Drums must land on channel 9.** That is where General MIDI keeps percussion
+   and where `SF64_MODE_GM1` looks for bank 128. Anywhere else, note 36 is a bass
+   note instead of a kick. Any part whose name matches `drum|perc|kit` is routed
+   there automatically.
+
+It also drops the end-of-track marker from each part, which a naive merge keeps —
+a mid-track `FF 2F 00` makes strict readers stop at the first one. `audioconv64`
+reports it as `ERROR: track length mismatch`; fluidsynth just renders a short
+file. Both were seen while building this.
+
+### The bank
+
+`audioconv64` has **no preset-filtering flag** — it converts every preset in the
+`.sf2`. A small bank therefore has to be small upstream, in an SF2 editor. Real
+conversions, for scale:
+
+| Source | Presets | SF2 | SF64 |
+|---|---:|---:|---:|
+| `Hum.sf2` (Calf) | 1 | 46,766 B | **6,882 B** |
+| `florestan-full.sf2` (libdragon example) | full GM | 3,272,882 B | 999,459 B |
+| `GeneralUser-v1.47.sf2` (KDE Minuet) | 269 | 31,281,184 B | 10,221,885 B |
+
+A single-preset bank is under 7 KB. The menu theme needs four instruments. A
+hand-built bank for this whole game should land in the **tens of kilobytes**,
+not the megabyte a full GM bank costs — and SF64 samples stream from ROM rather
+than sitting in RDRAM (`sf64.h:24-25`), so the bank is a ROM cost, not a RAM one.
+
+No SF2 editor is installed on this machine; Polyphone is the standard free one.
+
+### Auditioning banks
+
+Picking the bank is simultaneously an artistic choice, a ROM budget, and a
+compatibility check, and it is easy to make it on only the first of the three.
+`make auditions` makes all three visible at once: it renders the game's own
+music through every candidate `.sf2`, and prints what each would cost as an
+`.sf64` alongside how many of its instruments lean on the features SF64
+discards.
+
+```bash
+# drop candidates in assets/music/banks/ (gitignored), then:
+make auditions
+```
+
+```
+bank                                      sf2   sf64 (ROM)   dropped by SF64
+------------------------------------------------------------------------------
+Motor                                  497 KiB       70 KiB   nothing
+florestan-full                       3,196 KiB      976 KiB   modulation LFO x235, ...
+GeneralUser-v1.47                   30,548 KiB    9,982 KiB   filter x191, modEnvToFilterFc x177, ...
+```
+
+The audition sequence is warmup + theme + theme by default, so one listen covers
+the segue *and* the loop point. `tools/sf_audition.py` takes `--song FILE:N` for
+anything else.
+
+That third column is the reason this is a tool and not a one-off command. A bank
+that sounds right in `fluidsynth` and reports two hundred instruments relying on
+filters will not sound the same on the console, and the only way to find that out
+otherwise is to build a ROM and listen to it.
+
+### SFX
+
+`assets/sfx/*.wav` → `filesystem/*.wav64`, converted `--wav-mono --wav-resample
+22050 --wav-compress 1`. That matches near-universal jam practice: VADPCM by
+default, mono, 22050 Hz even where the AI itself runs at 44.1 or 48 kHz.
+
+---
+
+## 7. ROM and RAM budget
+
+The ROM is 344,064 bytes today and a cartridge holds 8–32 MB, so audio is not
+remotely ROM-bound. It is worth writing down anyway because the numbers say which
+decisions matter.
+
+| Item | ROM |
+|---|---:|
+| every music cue (~10 sequences) | ~25 KB |
+| SF64 instrument bank | ~40–120 KB |
+| twelve SFX | ~160 KB |
+| **total** | **~225–305 KB** |
+
+Audio roughly doubles the ROM and remains under 3% of an 8 MB cartridge. For
+comparison the 2024 jam asked each of its twenty-one minigames to stay under
+2 MiB of compressed assets, alone.
+
+RAM is the tighter one and is not yet measured. `mixer_init` allocates one sample
+buffer per channel, sized by that channel's bit depth and frequency limits, so
+thirty-two channels cost more than sixteen do — the header is explicit that
+raising `num_channels` costs memory but not CPU. Raising a channel's frequency
+ceiling with `mixer_ch_set_limits` costs more again; libdragon's example raises
+its MIDI voices to 96 kHz. Resident SFX are the other half: the twelve above,
+fully preloaded, are the ~160 KB from the table. Both are measurable with
+`sys_get_heap_stats` the moment there is code, and section 10 keeps that open.
+
+---
+
+## 8. What will bite you
+
+The rendering equivalent of this list cost several afternoons. This one is
+assembled from libdragon's source, twenty-eight shipped games, and the two bugs
+already hit while building the pipeline.
+
+- **One `mixer_try_play()` per frame is not enough.** The header says to call it
+  "many times during one frame… not polling often enough will result in audio
+  stutter", and the jam corpus shows exactly that happening: the 2024 harness
+  calls it once, and individual minigames that render heavily with Tiny3D added
+  their own extra calls — `spacewaves` calls it **four times a frame**,
+  deliberately bracketing the `t3d_frame_start`/draw block. We render a
+  twenty-model set every frame. Plan for calls around the 3D pass, not one at the
+  top of the loop, and measure with the per-camera `perf:` line that already
+  exists.
+- **The mixer is an RSP overlay, exactly like Tiny3D's microcode.** `mixer_init`
+  registers it with `rspq_overlay_register`, so every poll between t3d commands
+  can force an IMEM/DMEM overlay swap. rspq instruments this with a named
+  profiling slot (`RSPQ_PROFILE_CSLOT_OVL_SWITCH`), which means it is a real cost
+  someone thought worth measuring. No microsecond figure exists anywhere; it has
+  to be measured here.
+- **A stereo `wav64` silently eats two channels.** It plays on `ch` and `ch+1`,
+  and it is *forbidden* to call mixer functions on `ch+1` until it stops. A 2024
+  entrant left the scar tissue in a comment: `wav64_play(&sfx_stop, 30);//!!!!!!!!!!!!!!!!!!cannot call on secondary stereo channel 31`.
+  Keep SFX mono and leave channel 31 free.
+- **`mixer_ch_set_freq` must be called *after* `mixer_ch_play`.** Set before, it
+  is overwritten by the waveform's own rate.
+- **`audio_init`'s second argument is a latency float, not a buffer count.** The
+  `4` that five jam entries pass looks like "four buffers" and is not:
+  `AUDIO_DEFAULT_LATENCY` is `AUDIO_INIT_LATENCY_MS(160)` = `160*25/1000` = 4.0
+  exactly. Write the constant.
+- **`audio_init` before `mixer_init`**, asserted.
+- **Compression levels 2 and 3 need `wav64_init_compression(level)`** before any
+  file using them is opened. Level 1 (VADPCM, the default) does not. Opus is not
+  supported for XM64 at all.
+- **SF64 silently drops four SoundFont features**: filter, `modEnvToFilterFc`,
+  modulation envelope, modulation LFO, and vibrato LFO. This is not a corner
+  case — converting GeneralUser reported them missing on 191, 177, 113, 237 and
+  235 instruments respectively. A patch built on a filter sweep will convert
+  cleanly and play flat. Audition through the converted SF64, never through the
+  source SF2 in a desktop synth.
+- **A mid-track end-of-track marker truncates the file.** Merging MIDI by
+  concatenating parsed tracks keeps each part's `FF 2F 00`, and readers stop at
+  the first. `mid_merge.py` drops them; anything else that touches MIDI must too.
+- **`mid64player_set_loop` loops the whole sequence only** — "loop points inside
+  the file are not supported". A warmup that must not repeat is therefore a
+  *separate file* from the loop it leads into. See section 9.
+- **Every timed beat is skippable**, per `AGENTS.md`. Any loop tied to a beat
+  must be stopped at the skip branch, not only at the timeout.
+- **The cursor can "move" without moving.** `grid_move_cursor_masked` returns the
+  index unchanged when the cursor is already on the only selectable cell, so a
+  cursor sound hung off the call fires on a dead input near the end of a game.
+  Compare the index before and after.
+- **The emulator harness has no audio at all.** `tools/emu/n64emu.py` sets
+  ares' `Audio/Driver` to `None` on purpose — "Never open an audio device: this
+  runs beside somebody's work". Nothing in the headless path can currently hear
+  the ROM, so `make emu` will not catch a silent regression.
+
+---
+
+## 9. The warmup, and how a cue leads into a loop
+
+`menu_warmup` is one bar and `menu_main` is sixteen. The warmup should play once
+on reaching the menu — at boot, and again on returning from a game — and hand
+over to the theme, which loops.
+
+MID64 loops whole sequences only, so this is two files and one switch. The
+switch lands on a bar line, which is the most forgiving place for it, and the
+timing needs no new machinery because the game already thinks in frames: one bar
+at 150 BPM is 1.6 s, which is **96 frames**.
+
+```
+enter menu -> play menu_warmup (loop off), count 96 frames
+           -> play menu_main   (loop on)
+```
+
+There is no "is it playing" query on `mid64player_t`; there is
+`mid64player_tell_ms` and `mid64player_get_duration_ms`. A frame counter is both
+simpler and consistent with `bankerOfferDelay` and friends.
+
+**If the seam is audible**, the fallback is to build a seventeen-bar
+`menu_intro.mid64` — warmup *plus* one pass of the theme, loop off — and switch
+to the looping sixteen-bar file when it ends. That moves the switch to a point
+where the same material is already sounding, at a cost of about 2.5 KB. The
+stitched preview rendered while writing this (`warmup → theme → theme`) is what
+that seam sounds like if it is gapless.
+
+The same pattern covers `MUS_BOARD` escalating by round: separate sequences,
+switched at a bar line, rather than one sequence with internal loop points.
+
+---
+
+## 10. Open questions
+
+1. **Does the seam land cleanly on hardware?** Switching `mid64player`s costs a
+   load and a `mixer_ch_stop` sweep; whether that is audible between bar sixteen
+   and bar one is unknown until it runs.
+2. **Two `sf64_synth_t` sharing one `sf64_bank_t`.** The bank is documented as
+   borrowed and must outlive the synth, which implies sharing is fine, but no
+   example on this machine does it. If it does not work, stings move onto the
+   music synth's spare MIDI channels instead.
+3. **What does the mixer cost against Tiny3D?** Both are RSP overlays and the
+   per-camera `perf:` line is already in place to answer it — the first real
+   measurement should be taken the frame audio starts, on the wide grid shot,
+   which is the busiest.
+4. **How much RDRAM?** `sys_get_heap_stats` around `mixer_init` and the SFX
+   preload, as libdragon's own example does.
+5. **Which bank?** Only two general-purpose banks exist on this machine
+   (`florestan-full`, `GeneralUser-v1.47`) and both are full GM banks costing
+   976 KiB and 9,982 KiB respectively. The plan is to audition ten or more CC0
+   candidates with `make auditions` and pick on sound and size together, then
+   trim the winner down to the instruments the game actually plays. That last
+   step needs an SF2 editor, which is not installed; the 6,882-byte
+   single-preset conversion says the floor is very low.
+6. **Nobody has shipped MID64 on this hardware.** Section 1 argues why that is
+   acceptable and what the fallback is, but the first bug found will be ours.
+7. **Headless verification.** The emulator harness deliberately opens no audio
+   device. Verifying "does the ROM make the right noise" without a person
+   listening needs either an ares audio sink or a ROM-side assertion — for
+   example logging every cue it fires, which `debugf` already carries to `rom.log`
+   and which would catch a mis-wired cue without hearing anything.
+8. **Persistence.** No EEPROM or controller pak support exists, so volume and
+   mute cannot survive a power cycle yet.
+9. **Does Ableton's arrangement export differ from its clip export?** Everything
+   here is derived from six clip exports. If the arrangement export carries a
+   tempo map or multiple channels, `mid_merge.py` should notice rather than
+   quietly overriding it.
+
+---
+
+## 11. Milestones
+
+Each is independently audible, and none blocks the others' assets.
+
+| | Milestone | State |
+|---|---|---|
+| A0 | Pipeline: Ableton → merged MIDI → MID64 → ROM, Makefile rules, `make songs` | **done** |
+| A1 | `audio_init`/`mixer_init`, the per-frame poll, one sound on a button, frame cost re-measured per camera | |
+| A2 | The bank: audition candidates, pick one, trim it, and play `menu_warmup` → `menu_main` on the menu | |
+| A3 | The SFX layer: the twelve samples, the pool, pitch variation | |
+| A4 | The cue sheet wired, including the inverted reveal tiers | |
+| A5 | Stings, crowd, room tone | |
+| A6 | Settings: volume and mute | |
+| A7 | Hardware pass | |
+
+A1 is deliberately first and deliberately small. The riskiest unknown in this
+whole document is not a format choice — both formats are real and both convert —
+it is whether the mixer and Tiny3D fit in one frame together. That is answerable
+with one sound and the frame timer that already exists, before any content is
+authored against the answer.

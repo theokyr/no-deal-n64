@@ -14,3 +14,7 @@ filesystem
 *.blend1
 tools/emu/runs
 __pycache__
+
+# Soundfont candidates and the MP3s rendered from them: large, and not ours.
+assets/music/banks/
+auditions/

@@ -98,6 +98,16 @@ order of how much hand work they discard:
 | `make models` | every `.blend` → `.glb`, after editing art | Blender |
 | `make textures` | regenerates the placeholder textures | Python + Pillow |
 | `make blends` | regenerates every `.blend` from scratch — **destructive** | Blender |
+| `make songs` | merges Ableton's per-part MIDI into one file per song | Python |
+| `make auditions` | renders the music through candidate SoundFonts | fluidsynth + ffmpeg |
+
+### Working on the sound
+
+The game has no audio yet. [`docs/v2-audio.md`](docs/v2-audio.md) is the plan —
+music as Standard MIDI played through a SoundFont bank, sound effects as one-shot
+samples reused at different pitches — and the authoring pipeline it describes is
+already built: write parts in Ableton, export them as MIDI clips into
+`assets/music/<song>/`, and run `make songs`.
 
 **Read [`docs/authoring.md`](docs/authoring.md) before changing a model.** It is
 short, and it covers the three things a `.blend` has to carry for the pipeline

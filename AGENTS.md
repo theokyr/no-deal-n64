@@ -15,6 +15,8 @@ make test       # host-side tests for the rules; no N64 toolchain needed
 make models     # regenerate assets/models/*.glb from .blend (needs Blender)
 make textures   # regenerate the placeholder model textures (needs Python + PIL)
 make blends     # regenerate every .blend from scratch -- DESTRUCTIVE
+make songs      # merge assets/music/<song>/*.mid into <song>.mid (needs Python)
+make auditions  # render the music through candidate SoundFonts (needs fluidsynth)
 make emu        # boot the ROM headlessly and capture frames
 make clean
 ```
@@ -60,6 +62,9 @@ against the old header.
 | `assets/models/` | `.blend` sources, committed `.glb` build inputs, textures. |
 | `tools/*.py` | Headless Blender scripts. |
 | `docs/v2-presentation.md` | The 3D plan: renderer choice, limits, assets, milestones. |
+| `docs/v2-audio.md` | **Read this before touching sound.** Engine choice, channel budget, cue sheet. |
+| `assets/music/` | Per-part MIDI from Ableton, the merged SMFs, the SoundFont bank. |
+| `assets/sfx/` | One-shot `.wav` sound effects. |
 | `docs/authoring.md` | **Read this before touching art.** What a .blend must contain. |
 | `filesystem/` | **Generated** ROM filesystem. Never commit or edit; `make clean` deletes it. |
 
@@ -339,6 +344,43 @@ always regenerated from the PNGs.
 The bundled fonts are Anton (SIL OFL 1.1) and Pixel Operator (CC0); keep
 `assets/Anton-OFL.txt` and `assets/PixelOperator-CC0.txt` alongside them and
 preserve the README credits if you touch the fonts.
+
+## Audio
+
+The game makes no sound yet; `docs/v2-audio.md` is the plan, and the authoring
+pipeline in it is already built. Read it before writing any audio code. The
+short version of what will otherwise cost you an afternoon:
+
+- **Music is MIDI, not a tracker module.** libdragon `preview` ships a
+  SoundFont2 synth (`sf64.h`, `sf64_synth.h`) and a Standard MIDI File player
+  (`mid64.h`), and `audioconv64` converts `.sf2` and `.mid` directly. Twenty-six
+  seconds of four-part music is 2,477 bytes of ROM because the sequence carries
+  only notes; every instrument comes from one shared bank.
+- **`tools/mid_merge.py` exists because Ableton's clip export is not usable
+  as-is.** It writes format 0, PPQN 96, every part on MIDI channel 0, and **no
+  tempo event at all** — and `mid_convert` keeps Set Tempo and drops every other
+  meta event, so a merged file without one plays at the wrong speed with no
+  error. The merger writes the tempo from the song's `bpm.txt`, spreads parts
+  across channels in filename order (hence `1_bass`, `2_guitar`), and routes
+  anything named like drums to channel 9, where General MIDI keeps percussion.
+- **A mid-track end-of-track marker truncates the file.** Merging MIDI by
+  concatenating parsed tracks keeps each part's `FF 2F 00` and strict readers
+  stop at the first one; `audioconv64` says `ERROR: track length mismatch` and
+  fluidsynth just renders a short file.
+- **One `mixer_try_play()` per frame is not enough** once Tiny3D is drawing. The
+  mixer is an rspq overlay exactly like t3d's microcode, and jam entries that
+  render heavily call it several times a frame around the 3D pass.
+- **A stereo `wav64` occupies two consecutive mixer channels** and it is
+  forbidden to touch `ch+1` until it stops. Keep sound effects mono.
+- **SF64 silently drops filters, modulation envelopes and both LFOs.** A patch
+  built on a filter sweep converts cleanly and plays flat, so audition banks
+  with `make auditions`, which reports how many instruments each bank loses.
+- **`mixer_ch_set_freq` must be called after `mixer_ch_play`**, and
+  `audio_init` before `mixer_init`. `audio_init`'s second argument is a latency
+  float, not a buffer count.
+- **The emulator harness opens no audio device** (`tools/emu/n64emu.py` sets
+  ares' `Audio/Driver` to `None` on purpose), so `make emu` cannot hear a
+  regression.
 
 ## Known hazards
 

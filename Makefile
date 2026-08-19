@@ -73,6 +73,8 @@ ASSETS_DIR := assets
 FS_DIR := filesystem
 
 MODELS_DIR := $(ASSETS_DIR)/models
+MUSIC_DIR := $(ASSETS_DIR)/music
+SFX_DIR := $(ASSETS_DIR)/sfx
 
 FS_SPRITES := $(patsubst $(ASSETS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(ASSETS_DIR)/*.png))
 # Model textures are converted separately: they are sampled by the 3D renderer,
@@ -81,7 +83,15 @@ FS_SPRITES := $(patsubst $(ASSETS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(ASS
 FS_MODEL_TEXTURES := $(patsubst $(MODELS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(MODELS_DIR)/*.png))
 FS_MODELS := $(patsubst $(MODELS_DIR)/%.glb,$(FS_DIR)/%.t3dm,$(wildcard $(MODELS_DIR)/*.glb))
 FS_FONTS := $(FS_DIR)/display.font64 $(FS_DIR)/ui.font64 $(FS_DIR)/small.font64
-FS_FILES := $(FS_SPRITES) $(FS_MODEL_TEXTURES) $(FS_MODELS) $(FS_FONTS)
+# Audio. A song is a merged Standard MIDI File plus a shared SoundFont bank:
+# the sequence carries the notes and costs a couple of KB, the bank carries
+# every instrument in the game and is paid for once. One-shot SFX are wav64.
+# See docs/v2-audio.md.
+FS_SONGS := $(patsubst $(MUSIC_DIR)/%.mid,$(FS_DIR)/%.mid64,$(wildcard $(MUSIC_DIR)/*.mid))
+FS_BANKS := $(patsubst $(MUSIC_DIR)/%.sf2,$(FS_DIR)/%.sf64,$(wildcard $(MUSIC_DIR)/*.sf2))
+FS_SFX := $(patsubst $(SFX_DIR)/%.wav,$(FS_DIR)/%.wav64,$(wildcard $(SFX_DIR)/*.wav))
+FS_FILES := $(FS_SPRITES) $(FS_MODEL_TEXTURES) $(FS_MODELS) $(FS_FONTS) \
+            $(FS_SONGS) $(FS_BANKS) $(FS_SFX)
 
 $(FS_DIR)/%.sprite: $(ASSETS_DIR)/%.png
 	@mkdir -p $(dir $@)
@@ -112,6 +122,30 @@ $(FS_DIR)/%.t3dm: $(MODELS_DIR)/%.glb
 	@echo "    [T3D-MODEL] $@"
 	$(T3D_GLTF_TO_3D) --asset-path=$(MODELS_DIR)/ "$<" $@
 	$(N64_BINDIR)/mkasset -c 2 -o $(FS_DIR) $@
+
+# Audio conversion. audioconv64 names its output after its input and writes it
+# into -o, which is exactly what the flat DFS wants, so unlike the fonts these
+# rules need no rename.
+#
+# A .mid64 is only notes; every sound it makes comes from the .sf64 bank, so
+# neither is useful without the other. Keep them in step.
+$(FS_DIR)/%.mid64: $(MUSIC_DIR)/%.mid
+	@mkdir -p $(dir $@)
+	@echo "    [MID64] $@"
+	$(N64_AUDIOCONV) -o $(FS_DIR) "$<"
+
+$(FS_DIR)/%.sf64: $(MUSIC_DIR)/%.sf2
+	@mkdir -p $(dir $@)
+	@echo "    [SF64] $@"
+	$(N64_AUDIOCONV) -o $(FS_DIR) "$<"
+
+# VADPCM (--wav-compress 1) is audioconv64's default and the jam corpus's
+# near-universal choice: about 3.5:1, decoded on the RSP, and seekable. Mono
+# and 22050 Hz because an SFX is played through a television.
+$(FS_DIR)/%.wav64: $(SFX_DIR)/%.wav
+	@mkdir -p $(dir $@)
+	@echo "    [WAV64] $@"
+	$(N64_AUDIOCONV) --wav-mono --wav-resample 22050 --wav-compress 1 -o $(FS_DIR) "$<"
 
 # Three fonts, each converted at the size it was drawn for.
 #
@@ -188,6 +222,26 @@ textures:
 	$(PYTHON) tools/gen_model_textures.py --out $(MODELS_DIR)
 .PHONY: textures
 
+# Merges each assets/music/<song>/ directory of per-part MIDI clips, as Ableton
+# exports them, into one assets/music/<song>.mid. Parts land on MIDI channels in
+# filename order (hence the numeric prefixes) except drums, which go to channel
+# 9 where General MIDI keeps percussion. The tempo comes from the song's own
+# bpm.txt, because Ableton's clip export carries none.
+SONG_DIRS := $(wildcard $(MUSIC_DIR)/*/)
+
+songs:
+	@for dir in $(SONG_DIRS); do \
+		name=$$(basename $$dir); \
+		if [ ! -f "$$dir/bpm.txt" ]; then \
+			echo "$$dir has no bpm.txt; a merged MIDI without a tempo plays at the wrong speed"; \
+			exit 1; \
+		fi; \
+		echo "    [MIDI] $(MUSIC_DIR)/$$name.mid"; \
+		$(PYTHON) tools/mid_merge.py --bpm "$$(cat $$dir/bpm.txt)" \
+			-o $(MUSIC_DIR)/$$name.mid $$dir/*.mid || exit 1; \
+	done
+.PHONY: songs
+
 # Rebuilds the .blend files from tools/blender_build_assets.py, discarding
 # anything an artist has done to them. It is the bootstrap that produced the
 # committed placeholders, kept runnable so the geometry stays reproducible --
@@ -199,6 +253,21 @@ blends:
 	$(BLENDER) --background --factory-startup \
 		--python tools/blender_build_assets.py -- --out $(MODELS_DIR)
 .PHONY: blends
+
+# Renders the game's own music through every candidate SoundFont bank and prints
+# what each would cost as a .sf64, so the bank gets picked on sound and ROM size
+# together. Drop .sf2 files in assets/music/banks/ (gitignored -- they are big
+# and not ours) and listen to the MP3s. Needs fluidsynth and ffmpeg.
+BANKS ?= $(wildcard $(MUSIC_DIR)/banks/*.sf2)
+AUDITION_SONGS ?= --song $(MUSIC_DIR)/menu_warmup.mid --song $(MUSIC_DIR)/menu_main.mid:2
+
+auditions:
+	@if [ -z "$(BANKS)" ]; then \
+		echo "No banks found. Put .sf2 files in $(MUSIC_DIR)/banks/ or pass BANKS=..."; \
+		exit 1; \
+	fi
+	$(PYTHON) tools/sf_audition.py --out auditions $(AUDITION_SONGS) $(BANKS)
+.PHONY: auditions
 
 # --- Emulator ---------------------------------------------------------------
 # Boots the ROM in ares on a private X server and captures frames, so a build can
@@ -234,7 +303,7 @@ test: $(TEST_BIN)
 
 # Clean up build products
 clean:
-	rm -rf $(BUILD_DIR)/* $(FS_DIR) *.z64 *.elf filesystem.dat
+	rm -rf $(BUILD_DIR)/* $(FS_DIR) *.z64 *.elf filesystem.dat auditions
 .PHONY: clean
 
 # Include dependency files if they exist.
