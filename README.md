@@ -99,6 +99,7 @@ order of how much hand work they discard:
 | `make textures` | regenerates the placeholder textures | Python + Pillow |
 | `make blends` | regenerates every `.blend` from scratch — **destructive** | Blender |
 | `make songs` | merges Ableton's per-part MIDI into one file per song | Python |
+| `make bank` | trims a SoundFont to the instruments the songs play | Python |
 | `make auditions` | renders the music through candidate SoundFonts | fluidsynth + ffmpeg |
 
 ### Working on the sound

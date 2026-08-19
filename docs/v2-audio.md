@@ -452,12 +452,47 @@ conversions, for scale:
 | `florestan-full.sf2` (libdragon example) | full GM | 3,272,882 B | 999,459 B |
 | `GeneralUser-v1.47.sf2` (KDE Minuet) | 269 | 31,281,184 B | 10,221,885 B |
 
-A single-preset bank is under 7 KB. The menu theme needs four instruments. A
-hand-built bank for this whole game should land in the **tens of kilobytes**,
-not the megabyte a full GM bank costs — and SF64 samples stream from ROM rather
-than sitting in RDRAM (`sf64.h:24-25`), so the bank is a ROM cost, not a RAM one.
+A single-preset bank is under 7 KB. SF64 samples stream from ROM rather than
+sitting in RDRAM (`sf64.h:24-25`), so a bank is a ROM cost, not a RAM one.
+
+### Trimming: `make bank`
+
+None of those full-bank sizes is what we actually ship, because **we do not ship
+a bank — we ship the four instruments out of it that the music plays.**
+
+`tools/sf_subset.py` reads the merged MIDI, works out which `(bank, program)`
+presets are sounded and which percussion keys are struck, and writes a new `.sf2`
+holding only those, with every index table rebuilt and every sample offset
+remapped. Percussion is where most of the saving is: a General MIDI drum kit is
+fifty-odd samples spread across the keyboard and the menu theme hits five, so
+instrument zones are filtered by key range too.
+
+| Bank | Source `.sf2` | Full `.sf64` | **Trimmed `.sf64`** |
+|---|---:|---:|---:|
+| `florestan-full` | 3,272,882 B | 999,459 B | **35,716 B** |
+| `GeneralUser-v1.47` | 31,281,184 B | 10,221,885 B | **823,063 B** |
+
+Twenty-eight times smaller in the first case. And it is not an approximation:
+rendering the audition sequence through the trimmed bank and through the
+original produces **bit-identical audio** — `cmp` on the two WAVs, for both banks
+above. Trimming costs nothing but size.
+
+The consequence is worth stating plainly, because it inverts the obvious advice:
+**a bank's download size is not a reason to reject it.** A 30 MB bank and a 3 MB
+bank both come out as whatever their four relevant instruments weigh. Choose on
+sound. `make auditions` reports the trimmed figure for exactly this reason.
+
+Trimming is an authoring step rather than part of `make`, for the same reason
+`make models` is: source banks are large, not ours, and gitignored, while the
+trimmed `nodeal.sf2` is small enough to commit — so an ordinary build still needs
+nothing but the N64 toolchain.
+
+```bash
+make bank SOURCE_BANK=assets/music/banks/whichever.sf2
+```
 
 No SF2 editor is installed on this machine; Polyphone is the standard free one.
+It is no longer needed for size, only for hand-editing an instrument.
 
 ### Auditioning banks
 
@@ -474,12 +509,14 @@ make auditions
 ```
 
 ```
-bank                                      sf2   sf64 (ROM)   dropped by SF64
+bank                                      sf2  ROM, trimmed   dropped by SF64
 ------------------------------------------------------------------------------
-Motor                                  497 KiB       70 KiB   nothing
-florestan-full                       3,196 KiB      976 KiB   modulation LFO x235, ...
-GeneralUser-v1.47                   30,548 KiB    9,982 KiB   filter x191, modEnvToFilterFc x177, ...
+florestan-full                       3,196 KiB       35 KiB   modulation LFO x4, modulation envelope x3
+GeneralUser-v1.47                   30,548 KiB      804 KiB   filter x3, modEnvToFilterFc x3, ...
 ```
+
+The middle column is the size **after trimming**, and the last column counts only
+the instruments we actually use — both are the numbers that decide anything.
 
 The audition sequence is warmup + theme + theme by default, so one listen covers
 the segue *and* the loop point. `tools/sf_audition.py` takes `--song FILE:N` for
@@ -507,9 +544,9 @@ decisions matter.
 | Item | ROM |
 |---|---:|
 | every music cue (~10 sequences) | ~25 KB |
-| SF64 instrument bank | ~40–120 KB |
+| SF64 instrument bank, trimmed | ~35–120 KB |
 | twelve SFX | ~160 KB |
-| **total** | **~225–305 KB** |
+| **total** | **~220–305 KB** |
 
 Audio roughly doubles the ROM and remains under 3% of an 8 MB cartridge. For
 comparison the 2024 jam asked each of its twenty-one minigames to stay under
@@ -579,6 +616,12 @@ already hit while building the pipeline.
   index unchanged when the cursor is already on the only selectable cell, so a
   cursor sound hung off the call fires on a dead input near the end of a game.
   Compare the index before and after.
+- **`make bank` is not run by `make`.** The committed `nodeal.sf2` is trimmed to
+  the instruments the songs used *at the time it was built*. Add a part on a new
+  program, and that part is silently absent — the sequence still plays, the
+  synth just finds no preset. Re-run `make bank` whenever a song gains an
+  instrument. `tools/sf_subset.py` warns about a preset it cannot find, so run it
+  and read the output rather than assuming.
 - **The emulator harness has no audio at all.** `tools/emu/n64emu.py` sets
   ares' `Audio/Driver` to `None` on purpose — "Never open an audio device: this
   runs beside somebody's work". Nothing in the headless path can currently hear
@@ -633,13 +676,9 @@ switched at a bar line, rather than one sequence with internal loop points.
    which is the busiest.
 4. **How much RDRAM?** `sys_get_heap_stats` around `mixer_init` and the SFX
    preload, as libdragon's own example does.
-5. **Which bank?** Only two general-purpose banks exist on this machine
-   (`florestan-full`, `GeneralUser-v1.47`) and both are full GM banks costing
-   976 KiB and 9,982 KiB respectively. The plan is to audition ten or more CC0
-   candidates with `make auditions` and pick on sound and size together, then
-   trim the winner down to the instruments the game actually plays. That last
-   step needs an SF2 editor, which is not installed; the 6,882-byte
-   single-preset conversion says the floor is very low.
+5. **Which bank?** Open, and now purely an artistic question: trimming makes a
+   30 MB bank and a 3 MB bank cost about the same, so `make auditions` and taste
+   decide it. Ten or more CC0 candidates are being gathered.
 6. **Nobody has shipped MID64 on this hardware.** Section 1 argues why that is
    acceptable and what the fallback is, but the first bug found will be ours.
 7. **Headless verification.** The emulator harness deliberately opens no audio
@@ -664,7 +703,7 @@ Each is independently audible, and none blocks the others' assets.
 |---|---|---|
 | A0 | Pipeline: Ableton → merged MIDI → MID64 → ROM, Makefile rules, `make songs` | **done** |
 | A1 | `audio_init`/`mixer_init`, the per-frame poll, one sound on a button, frame cost re-measured per camera | |
-| A2 | The bank: audition candidates, pick one, trim it, and play `menu_warmup` → `menu_main` on the menu | |
+| A2 | The bank: audition candidates, pick one, `make bank`, and play `menu_warmup` → `menu_main` on the menu | |
 | A3 | The SFX layer: the twelve samples, the pool, pitch variation | |
 | A4 | The cue sheet wired, including the inverted reveal tiers | |
 | A5 | Stings, crowd, room tone | |

@@ -16,6 +16,7 @@ make models     # regenerate assets/models/*.glb from .blend (needs Blender)
 make textures   # regenerate the placeholder model textures (needs Python + PIL)
 make blends     # regenerate every .blend from scratch -- DESTRUCTIVE
 make songs      # merge assets/music/<song>/*.mid into <song>.mid (needs Python)
+make bank       # trim a SoundFont to the instruments the songs play (needs Python)
 make auditions  # render the music through candidate SoundFonts (needs fluidsynth)
 make emu        # boot the ROM headlessly and capture frames
 make clean
@@ -372,6 +373,11 @@ short version of what will otherwise cost you an afternoon:
   render heavily call it several times a frame around the 3D pass.
 - **A stereo `wav64` occupies two consecutive mixer channels** and it is
   forbidden to touch `ch+1` until it stops. Keep sound effects mono.
+- **We ship four instruments, not a bank.** `make bank` trims a SoundFont to the
+  presets and percussion keys the songs actually sound, which took one candidate
+  from 999,459 to 35,716 bytes of SF64 while rendering bit-identical audio. It is
+  an authoring step, so **re-run it whenever a song gains an instrument** — the
+  missing preset is silent, not an error.
 - **SF64 silently drops filters, modulation envelopes and both LFOs.** A patch
   built on a filter sweep converts cleanly and plays flat, so audition banks
   with `make auditions`, which reports how many instruments each bank loses.

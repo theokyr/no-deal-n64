@@ -254,6 +254,28 @@ blends:
 		--python tools/blender_build_assets.py -- --out $(MODELS_DIR)
 .PHONY: blends
 
+# Trims SOURCE_BANK down to only the instruments and percussion keys the songs
+# actually play, and writes assets/music/nodeal.sf2 -- which is what the ROM
+# build converts. A General MIDI bank carries 128 instruments and a drum kit for
+# every style; our music uses four instruments and five drums, and the rest is
+# ROM we would pay for and never hear. Trimming is verified to render
+# bit-identical audio, so it costs nothing but size.
+#
+# This is an authoring step, not part of `make`, for the same reason `make
+# models` is: the source banks are large, not ours, and gitignored, while the
+# trimmed nodeal.sf2 is small enough to commit. Re-run it after adding an
+# instrument to a song, or that instrument goes missing with no error.
+SOURCE_BANK ?= $(MUSIC_DIR)/banks/source.sf2
+
+bank:
+	@if [ ! -f "$(SOURCE_BANK)" ]; then \
+		echo "No source bank at $(SOURCE_BANK). Pass SOURCE_BANK=path/to/bank.sf2"; \
+		exit 1; \
+	fi
+	$(PYTHON) tools/sf_subset.py --bank $(SOURCE_BANK) \
+		--out $(MUSIC_DIR)/nodeal.sf2 $(wildcard $(MUSIC_DIR)/*.mid)
+.PHONY: bank
+
 # Renders the game's own music through every candidate SoundFont bank and prints
 # what each would cost as a .sf64, so the bank gets picked on sound and ROM size
 # together. Drop .sf2 files in assets/music/banks/ (gitignored -- they are big

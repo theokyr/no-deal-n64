@@ -11,7 +11,9 @@ desktop and flat on the console. See docs/v2-audio.md section 8.
 So this renders each candidate bank three ways at once:
 
   * an MP3 you can actually listen to (via fluidsynth),
-  * the size of the .sf64 it would become (via audioconv64),
+  * the size of the .sf64 it would become AFTER being trimmed to the instruments
+    this music actually plays -- which is the only size that matters, and is
+    often thirty times smaller than the bank you downloaded,
   * how many instruments in it lean on features SF64 will discard.
 
     tools/sf_audition.py --out /tmp/auditions \
@@ -34,6 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mid_merge import read_smf, build_track, write_vlq        # noqa: E402
+from sf_subset import scan_music, subset                       # noqa: E402
 
 END_OF_TRACK = 0x2F
 UNSUPPORTED = re.compile(r"SF2 ignoring unsupported ([^(]+)\((\d+) instruments?\)")
@@ -116,6 +119,7 @@ def main():
     print(f"audition sequence: {ticks / division / 4:.0f} bars from "
           f"{len(songs)} song(s) -> {reference}\n")
 
+    wanted = scan_music([path for path, _ in songs])
     audioconv = find_audioconv()
     if not audioconv:
         print("warning: audioconv64 not found; sizes and SF64 warnings unavailable\n")
@@ -138,33 +142,49 @@ def main():
         if not args.keep_wav:
             os.remove(wav)
 
+        # Price the bank as it would actually ship: trimmed to the presets and
+        # percussion keys this music sounds, then converted. A bank is chosen on
+        # what it costs us, not on what its author packed into it.
         sf64_size = None
         dropped = []
         if audioconv:
             work = os.path.join(args.out, "_sf64")
             os.makedirs(work, exist_ok=True)
-            convert = subprocess.run([audioconv, "-v", "-o", work, bank],
+            trimmed = os.path.join(work, safe + ".trim.sf2")
+            try:
+                with open(trimmed, "wb") as handle:
+                    handle.write(subset(open(bank, "rb").read(), wanted, verbose=False))
+            except SystemExit as problem:
+                print(f"  {name}: cannot trim ({problem}); pricing the whole bank")
+                trimmed = bank
+
+            convert = subprocess.run([audioconv, "-v", "-o", work, trimmed],
                                      capture_output=True, text=True)
             output = convert.stdout + convert.stderr
             for feature, count in UNSUPPORTED.findall(output):
                 dropped.append((feature.strip(), int(count)))
-            produced = os.path.join(work, name + ".sf64")
+            produced = os.path.join(
+                work, os.path.splitext(os.path.basename(trimmed))[0] + ".sf64")
             if os.path.isfile(produced):
                 sf64_size = os.path.getsize(produced)
                 os.remove(produced)
+            if trimmed != bank and os.path.isfile(trimmed):
+                os.remove(trimmed)
 
         rows.append((name, os.path.getsize(bank), sf64_size, dropped, mp3))
 
     if not rows:
         return
 
-    print(f"{'bank':<34} {'sf2':>10} {'sf64 (ROM)':>12}   dropped by SF64")
+    print(f"{'bank':<34} {'sf2':>10} {'ROM, trimmed':>13}   dropped by SF64")
     print("-" * 96)
     for name, sf2_size, sf64_size, dropped, _ in sorted(rows, key=lambda r: r[2] or 0):
         size = "-" if sf64_size is None else f"{sf64_size / 1024:,.0f} KiB"
         summary = ", ".join(f"{feature} x{count}" for feature, count in dropped) or "nothing"
         print(f"{name[:34]:<34} {sf2_size / 1024:>7,.0f} KiB {size:>12}   {summary[:44]}")
-    print(f"\n{len(rows)} MP3s in {args.out}/ -- listen, then pick on sound and size together.")
+    print(f"\n{len(rows)} MP3s in {args.out}/ -- listen to them.")
+    print("Sizes are after trimming to the instruments this music plays, so a large\n"
+          "source bank is not a reason to reject one. Pick on sound.")
 
 
 if __name__ == "__main__":
