@@ -4,15 +4,19 @@
 #include <rdpq_font.h> // Include RDPQ Font
 #include "game.h"
 #include "fonts.h"
+#include "scene/scene.h"
 
 State *state;
 bool debug = false;
 
 void game_init()
 {
-    display_init(RESOLUTION_320x240, DEPTH_16_BPP, 3, GAMMA_NONE, ANTIALIAS_RESAMPLE);
+    display_init(RESOLUTION_320x240, DEPTH_16_BPP, SCENE_FB_COUNT, GAMMA_NONE, ANTIALIAS_RESAMPLE);
+    // Models are stored compressed by mkasset -c 2.
+    asset_init_compression(2);
     dfs_init(DFS_DEFAULT_LOCATION);
     rdpq_init();
+    scene_init();
     controller_init();
     timer_init();
 
@@ -60,9 +64,21 @@ void game_update()
 
 void game_draw()
 {
-    // Set default RDPQ modes for drawing (can be overridden by screens)
-    rdpq_set_mode_standard();
-    rdpq_mode_alphacompare(1); // Enable alpha testing for transparency
+    // 3D first: this also clears the framebuffer, so it runs for every screen
+    // whether or not that screen has any models.
+    switch (state->currentScreen)
+    {
+    case ScreenMenu:
+        screen_menu_draw_3d(state->screenMenuState);
+        break;
+    default:
+        // Screens with no 3D content still need the frame cleared.
+        scene_frame_begin(RGBA32(0, 0, 0, 0xFF));
+        break;
+    }
+
+    // Then the 2D pass, over the top.
+    scene_begin_2d();
 
     switch (state->currentScreen)
     {

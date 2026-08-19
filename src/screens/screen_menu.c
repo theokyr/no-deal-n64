@@ -11,20 +11,39 @@ sprite_t *ferentinos;
 ScreenMenuState *screen_menu_create()
 {
     ScreenMenuState *screen = (ScreenMenuState *)malloc(sizeof(*screen));
+    if (!screen) return NULL;
+
     screen->cursorPosition = 0;
     screen->cursorPositionMin = 0;
     screen->cursorPositionMax = 2;
+    screen->hostLoaded = false;
+    screen->hostSpin = 0.0f;
     return screen;
 }
 
 void screen_menu_init(ScreenMenuState *pScreenState)
 {
     ferentinos = sprite_load("rom://ferentinos.sprite");
+
+    if (pScreenState)
+    {
+        pScreenState->hostLoaded = scene_model_load(&pScreenState->host,
+                                                    "rom:/host.t3dm",
+                                                    "rom:/host.sprite");
+        if (!pScreenState->hostLoaded)
+        {
+            debugf("menu: host model unavailable, continuing without it\n");
+        }
+    }
 }
 
 void screen_menu_destroy(ScreenMenuState *pScreenState)
 {
-    if (pScreenState) free(pScreenState);
+    if (pScreenState)
+    {
+        if (pScreenState->hostLoaded) scene_model_free(&pScreenState->host);
+        free(pScreenState);
+    }
 
     if (ferentinos) {
         sprite_free(ferentinos);
@@ -34,6 +53,33 @@ void screen_menu_destroy(ScreenMenuState *pScreenState)
 
 void screen_menu_update(ScreenMenuState *pScreenState)
 {
+    if (!pScreenState) return;
+
+    // Slow idle turn, so the model reads as 3D at a glance.
+    pScreenState->hostSpin += 0.01f;
+    if (pScreenState->hostSpin > T3D_PI * 2.0f) pScreenState->hostSpin -= T3D_PI * 2.0f;
+}
+
+// The 3D pass. Runs before the 2D menu is drawn over the top, and is what
+// clears the framebuffer.
+void screen_menu_draw_3d(ScreenMenuState *pScreenState)
+{
+    // Framed so the character occupies the left of a 320x240 screen, leaving
+    // the right two thirds for the menu text. Shifting the camera target right
+    // pushes the subject left without rotating the model away from us.
+    const fm_vec3_t eye = {{0.55f, 1.05f, 3.10f}};
+    const fm_vec3_t target = {{0.95f, 0.95f, 0.0f}};
+    scene_camera_look_at(&eye, &target, 55.0f);
+
+    scene_frame_begin(RGBA32(12, 14, 34, 0xFF));
+
+    if (pScreenState && pScreenState->hostLoaded)
+    {
+        scene_model_draw(&pScreenState->host,
+                         (float[3]){0.0f, 0.0f, 0.0f},
+                         (float[3]){0.0f, pScreenState->hostSpin, 0.0f},
+                         1.0f);
+    }
 }
 
 void screen_menu_draw(ScreenMenuState *pScreenState)

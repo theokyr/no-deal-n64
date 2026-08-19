@@ -2,6 +2,7 @@
 #include <libdragon.h>
 #include <rdpq.h>
 #include "game.h"
+#include "scene/scene.h"
 
 int main(void)
 {
@@ -17,8 +18,9 @@ int main(void)
             // This ensures we only proceed when we have a valid display context
         }
 
-        /* Attach RDPQ to the framebuffer */
-        rdpq_attach_clear(disp, NULL);
+        /* Attach with a depth buffer: the 3D scene needs one, and the screen
+           is cleared by scene_frame_begin rather than by the attach. */
+        rdpq_attach(disp, display_get_zbuf());
 
         game_update();
         game_draw();
