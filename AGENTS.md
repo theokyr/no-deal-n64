@@ -12,6 +12,7 @@ several conventions that are invisible until you break them.
 ```bash
 make            # -> no-deal.z64 (region-free)
 make test       # host-side tests for the rules; no N64 toolchain needed
+make models     # regenerate assets/models/*.glb from .blend (needs Blender)
 make clean
 ```
 
@@ -40,10 +41,14 @@ Do not add a build system, package manager, or dependency. The Makefile plus
 | `src/state/state.c/.h` | `State`: which screen is active + one state pointer per screen. |
 | `src/screens/screen_*.c/.h` | One screen each: menu, playing, high scores, settings. |
 | `src/screens/views/playing/view_*.c/.h` | Sub-views of the playing screen (grid rendering + cursor input). |
+| `src/scene/scene.c/.h` | Tiny3D wrapper: camera, lighting, model load/draw. |
 | `src/rendering.h` | Screen and box-sprite dimensions. |
 | `src/fonts.h` | Font id and the `FONT_SIZE_*` aliases. |
 | `tests/test_nodeal.c` | Host tests for `src/logic` and `src/ui`. |
 | `assets/` | Source art (PNG/PSD) and the TTF. Checked in. |
+| `assets/models/` | `.blend` sources, committed `.glb` build inputs, textures. |
+| `tools/*.py` | Headless Blender scripts. |
+| `docs/v2-presentation.md` | The 3D plan: renderer choice, limits, assets, milestones. |
 | `filesystem/` | **Generated** ROM filesystem. Never commit or edit; `make clean` deletes it. |
 
 ## The one architectural rule
@@ -165,6 +170,26 @@ screen and view signature; the build warns about it. Migrating to the modern
 **Buttons:** A selects/opens, B goes back, Start confirms. On the banker offer,
 Start is Deal and B is No Deal, and No Deal requires a second B press to
 confirm (`noDealConfirmNeeded`).
+
+## 3D
+
+Read `docs/v2-presentation.md` before doing 3D work; it records why Tiny3D was
+chosen over libdragon's OpenGL, the verified hardware limits, and the milestone
+order. Three things that will otherwise cost you an afternoon:
+
+- **Models carry geometry only.** They are converted with `--ignore-materials`,
+  because Tiny3D's importer hard-errors on materials without Fast64 custom
+  properties. Textures ship separately as `.sprite` and are bound in
+  `scene_model_draw`.
+- **Scale matters.** Positions are `int16` scaled by 64: the scene must fit in
+  ±512 Blender units, resolving to 1/64 of a unit. Author at roughly metres. The
+  export script checks this and refuses to write an out-of-range model.
+- **There is no instancing.** 26 briefcases means one recorded display list and
+  26 matrices, not 26 models.
+
+Also note `bpy` collections return a **fresh Python wrapper on every access**, so
+`node is saved_node` is `False` for the same node. The Blender scripts compare by
+name; doing otherwise silently deletes the wrong datablock.
 
 ## Assets
 

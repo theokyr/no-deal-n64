@@ -39,7 +39,21 @@ git clone --depth 1 -b preview https://github.com/DragonMinded/libdragon.git
 cd libdragon && ./build.sh
 ```
 
-### 2. Build the ROM
+### 2. Install Tiny3D
+
+The 3D scenes are rendered with [Tiny3D](https://github.com/HailToDodongo/tiny3d),
+which installs alongside libdragon into the same prefix:
+
+```bash
+git clone https://github.com/HailToDodongo/tiny3d.git
+cd tiny3d && ./build.sh
+```
+
+Tiny3D has no releases and tracks libdragon's `preview` branch, so upgrade the
+two together rather than separately. See `docs/v2-presentation.md` for the
+commits this tree is built against.
+
+### 3. Build the ROM
 
 ```bash
 make
@@ -58,10 +72,14 @@ make N64_INST=/path/to/n64_inst
 Run the test suite with `make test`. It builds the game rules with the host
 compiler and needs no N64 toolchain at all.
 
-The build converts everything in `assets/` into the ROM filesystem
-(PNGs to `.sprite` via `mksprite`, the TTF to `font.font64` via `mkfont`),
-packs it into a DFS image, and links the region-free ROM `no-deal.z64`.
-`make clean` removes all generated output.
+Art is regenerated with `make models`, which needs Blender; the exported `.glb`
+files are committed, so an ordinary build does not.
+
+The build converts everything in `assets/` into the ROM filesystem (PNGs to
+`.sprite` via `mksprite`, the TTF to `font.font64` via `mkfont`, and
+`assets/models/*.glb` to `.t3dm` via Tiny3D's importer), packs it into a DFS
+image, and links the region-free ROM `no-deal.z64`. `make clean` removes all
+generated output.
 
 ## Running the Game
 
