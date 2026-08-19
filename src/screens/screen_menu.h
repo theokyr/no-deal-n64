@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <libdragon.h>
 
-#include "../scene/scene.h"
+#include "../scene/studio.h"
 
 typedef struct
 {
@@ -12,11 +12,11 @@ typedef struct
     int cursorPositionMin;
     int cursorPositionMax;
 
-    // The host, stood to the left of the menu. First 3D content in the game;
-    // see docs/v2-presentation.md for where this is going.
-    SceneModel host;
-    bool hostLoaded;
-    float hostSpin; // radians, for the idle turntable
+    // The whole set, orbited slowly behind the menu. The menu is the only
+    // screen showing the studio so far; see docs/v2-presentation.md for the
+    // five other cameras that will look at this same geometry.
+    Studio studio;
+    bool studioLoaded;
 } ScreenMenuState;
 
 ScreenMenuState *screen_menu_create();

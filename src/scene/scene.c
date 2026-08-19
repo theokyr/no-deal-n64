@@ -7,9 +7,9 @@ static T3DViewport viewport;
 static int frameIndex = 0;
 static bool initialised = false;
 
-// Lighting is fixed for now: a bright key light plus enough ambient that the
-// unlit side of a character does not go black on a CRT.
-static const uint8_t colorAmbient[4] = {90, 90, 100, 0xFF};
+// Lighting is fixed for now: one warm key light from the front-left plus
+// enough ambient that the unlit side of a character does not go black on a CRT.
+static const uint8_t colorAmbient[4] = {118, 116, 132, 0xFF};
 static const uint8_t colorDirectional[4] = {0xFF, 0xF2, 0xE0, 0xFF};
 
 void scene_init(void)
@@ -40,6 +40,11 @@ T3DViewport *scene_viewport(void)
     return &viewport;
 }
 
+int scene_frame_index(void)
+{
+    return frameIndex;
+}
+
 void scene_frame_begin(color_t clearColor)
 {
     // Cycle the per-framebuffer slot before anything writes a matrix.
@@ -51,8 +56,12 @@ void scene_frame_begin(color_t clearColor)
     t3d_screen_clear_color(clearColor);
     t3d_screen_clear_depth();
 
+    fm_vec3_t lightDirection = {{0.4f, -0.8f, -0.45f}};
+    fm_vec3_norm(&lightDirection, &lightDirection);
+
     t3d_light_set_ambient(colorAmbient);
-    t3d_light_set_count(0);
+    t3d_light_set_directional(0, colorDirectional, &lightDirection);
+    t3d_light_set_count(1);
 }
 
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees)
@@ -80,7 +89,7 @@ void scene_begin_2d(void)
 
 // --- Models ---------------------------------------------------------------
 
-bool scene_model_load(SceneModel *out, const char *modelPath, const char *texturePath)
+bool scene_model_load(SceneModel *out, const char *modelPath)
 {
     if (!out || !modelPath) return false;
     memset(out, 0, sizeof(*out));
@@ -92,24 +101,14 @@ bool scene_model_load(SceneModel *out, const char *modelPath, const char *textur
         return false;
     }
 
-    if (texturePath)
+    // A model exported from an armature carries a skeleton chunk, and its
+    // vertices are stored relative to their bone -- so it has to be drawn
+    // through a skeleton instance whether or not anything animates it.
+    if (t3d_model_get_skeleton(out->model) != NULL)
     {
-        out->texture = sprite_load(texturePath);
-        if (!out->texture)
-        {
-            debugf("scene: failed to load texture %s\n", texturePath);
-            t3d_model_free(out->model);
-            memset(out, 0, sizeof(*out));
-            return false;
-        }
-    }
-
-    // Matrices are DMA'd to the RSP, so they live in uncached memory.
-    out->matrices = malloc_uncached(sizeof(T3DMat4FP) * SCENE_FB_COUNT);
-    if (!out->matrices)
-    {
-        scene_model_free(out);
-        return false;
+        out->skeleton = t3d_skeleton_create_buffered(out->model, SCENE_FB_COUNT);
+        out->skinned = true;
+        t3d_skeleton_update(&out->skeleton);
     }
 
     return true;
@@ -122,50 +121,179 @@ void scene_model_free(SceneModel *model)
     // The RSP may still be reading this model's data, so wait before freeing.
     rspq_wait();
 
+    if (model->skinned) t3d_skeleton_destroy(&model->skeleton);
     if (model->model) t3d_model_free(model->model);
-    if (model->texture) sprite_free(model->texture);
-    if (model->matrices) free_uncached(model->matrices);
     memset(model, 0, sizeof(*model));
 }
 
-void scene_model_draw(SceneModel *model, const float position[3], const float rotation[3], float scale)
-{
-    if (!model || !model->model || !model->matrices) return;
+// --- Instances ------------------------------------------------------------
 
-    t3d_mat4fp_from_srt_euler(&model->matrices[frameIndex],
+bool scene_instances_init(SceneInstances *out, int count)
+{
+    if (!out || count <= 0) return false;
+    memset(out, 0, sizeof(*out));
+
+    // Matrices are DMA'd to the RSP, so they live in uncached memory.
+    out->matrices = malloc_uncached(sizeof(T3DMat4FP) * count * SCENE_FB_COUNT);
+    if (!out->matrices) return false;
+
+    out->count = count;
+    return true;
+}
+
+void scene_instances_free(SceneInstances *instances)
+{
+    if (!instances) return;
+    rspq_wait();
+    if (instances->matrices) free_uncached(instances->matrices);
+    memset(instances, 0, sizeof(*instances));
+}
+
+// The matrices for one frame sit together so that a whole grid can be written
+// without touching the slots the RSP is still reading for the previous frames.
+static T3DMat4FP *instance_matrix(const SceneInstances *instances, int index)
+{
+    return &instances->matrices[frameIndex * instances->count + index];
+}
+
+void scene_instance_set(SceneInstances *instances, int index,
+                        const float position[3], const float rotation[3], float scale)
+{
+    if (!instances || !instances->matrices) return;
+    if (index < 0 || index >= instances->count) return;
+
+    t3d_mat4fp_from_srt_euler(instance_matrix(instances, index),
                               (float[3]){scale, scale, scale},
                               (float[3]){rotation[0], rotation[1], rotation[2]},
                               (float[3]){position[0], position[1], position[2]});
+}
 
-    // Models are converted with --ignore-materials, so the .t3dm carries no
-    // material state and we set it up here instead: textured, depth-tested,
-    // modulated by the vertex shade the lighting produces.
-    rdpq_set_mode_standard();
-    rdpq_mode_zbuf(true, true);
-    rdpq_mode_persp(true);
+// Where a skinned model's bone matrices come from. With more than one buffer
+// the RSP reads them through a segment register, which t3d_skeleton_use points
+// at the current frame's copy.
+static const T3DMat4FP *bone_matrices(const SceneModel *model)
+{
+    if (!model->skinned) return NULL;
+    if (model->skeleton.bufferCount == 1) return model->skeleton.boneMatricesFP;
+    return (const T3DMat4FP *)t3d_segment_placeholder(T3D_SEGMENT_SKELETON);
+}
 
-    if (model->texture)
-    {
-        rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
-        rdpq_mode_filter(FILTER_POINT);
-        rdpq_sprite_upload(TILE0, model->texture, NULL);
-    }
-    else
-    {
-        rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
-    }
+void scene_model_draw(SceneModel *model, const SceneInstances *instances, int index)
+{
+    if (!model || !model->model || !instances || !instances->matrices) return;
+    if (index < 0 || index >= instances->count) return;
 
-    // Models are converted with --ignore-materials, which writes a zeroed
-    // material, and t3d_model_draw_material() skips its entire body when
-    // colorCombiner is 0 -- including the t3d_state_set_drawflags() call that
-    // tells the RSP which vertex attributes to emit. Nothing else sets them, so
-    // without this the RSP produces triangles the RDP mode does not expect and
-    // the RDP wedges silently, drawing nothing for the rest of the run.
-    // Tiny3D's own material-less examples set the flags by hand the same way.
-    t3d_state_set_drawflags(T3D_FLAG_DEPTH | T3D_FLAG_SHADED | T3D_FLAG_CULL_BACK
-                            | (model->texture ? T3D_FLAG_TEXTURED : 0));
+    if (model->skinned) t3d_skeleton_use(&model->skeleton);
 
-    t3d_matrix_push(&model->matrices[frameIndex]);
-    t3d_model_draw(model->model);
+    t3d_matrix_push(instance_matrix(instances, index));
+    t3d_model_draw_custom(model->model, (T3DModelDrawConf){
+        .matrices = bone_matrices(model),
+    });
     t3d_matrix_pop(1);
+}
+
+void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instances,
+                                 SceneInstanceCallback callback, void *userData)
+{
+    if (!model || !model->model || !instances || !instances->matrices) return;
+
+    if (model->skinned) t3d_skeleton_use(&model->skeleton);
+    const T3DMat4FP *bones = bone_matrices(model);
+
+    // Walk the model's objects rather than calling t3d_model_draw once per
+    // copy. t3d_model_draw sets up the material every time -- including
+    // re-uploading the texture to the RDP -- and doing that 26 times a frame is
+    // the difference between a grid of cases being cheap and being the most
+    // expensive thing on screen.
+    T3DModelState state = t3d_model_state_create();
+    T3DModelIter iter = t3d_model_iter_create(model->model, T3D_CHUNK_TYPE_OBJECT);
+    while (t3d_model_iter_next(&iter))
+    {
+        t3d_model_draw_material(iter.object->material, &state);
+
+        for (int i = 0; i < instances->count; ++i)
+        {
+            if (callback) callback(userData, i);
+            t3d_matrix_push(instance_matrix(instances, i));
+            t3d_model_draw_object(iter.object, bones);
+            t3d_matrix_pop(1);
+        }
+    }
+}
+
+void scene_model_draw_all(SceneModel *model, const SceneInstances *instances)
+{
+    scene_model_draw_all_custom(model, instances, NULL, NULL);
+}
+
+// --- Animation ------------------------------------------------------------
+
+bool scene_anim_start(SceneModel *model, SceneAnim *out, const char *name, bool loop)
+{
+    if (!model || !out || !name) return false;
+    memset(out, 0, sizeof(*out));
+
+    if (!model->skinned)
+    {
+        debugf("scene: %s has no skeleton, cannot play '%s'\n", "model", name);
+        return false;
+    }
+    if (!t3d_model_get_animation(model->model, name))
+    {
+        debugf("scene: no animation named '%s'\n", name);
+        return false;
+    }
+
+    out->anim = t3d_anim_create(model->model, name);
+    t3d_anim_set_looping(&out->anim, loop);
+    t3d_anim_attach(&out->anim, &model->skeleton);
+    out->valid = true;
+    return true;
+}
+
+void scene_anim_stop(SceneAnim *anim)
+{
+    if (!anim || !anim->valid) return;
+    rspq_wait();
+    t3d_anim_destroy(&anim->anim);
+    memset(anim, 0, sizeof(*anim));
+}
+
+void scene_anim_update(SceneAnim *anim, float deltaSeconds)
+{
+    if (!anim || !anim->valid) return;
+    t3d_anim_update(&anim->anim, deltaSeconds);
+}
+
+void scene_model_pose_update(SceneModel *model)
+{
+    if (!model || !model->skinned) return;
+    t3d_skeleton_update(&model->skeleton);
+}
+
+// --- Texture atlases ------------------------------------------------------
+
+void scene_atlas_window(int anchorX, int anchorY, int cellX, int cellY)
+{
+    // The tile origin is subtracted from the incoming texture coordinates, so
+    // to reach a cell *earlier* in the atlas than the one the UVs point at, the
+    // origin moves forward by the difference. See the note in scene.h.
+    int originX = anchorX - cellX;
+    int originY = anchorY - cellY;
+    if (originX < 0) originX = 0;
+    if (originY < 0) originY = 0;
+
+    // The sync is not optional: triangles from the previous copy may still be
+    // in flight, and this changes the tile they are reading.
+    rdpq_sync_tile();
+    rdpq_set_tile_size(TILE0, originX, originY, 64, 64);
+}
+
+void scene_number_window(int number)
+{
+    if (number < 1) number = 1;
+    int index = number - 1;
+    scene_atlas_window(SCENE_NUMBER_ANCHOR_X, SCENE_NUMBER_ANCHOR_Y,
+                       (index % SCENE_NUMBER_COLUMNS) * SCENE_NUMBER_CELL_WIDTH,
+                       (index / SCENE_NUMBER_COLUMNS) * SCENE_NUMBER_CELL_HEIGHT);
 }

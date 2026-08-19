@@ -4,6 +4,31 @@
 #include "game.h"
 #include "scene/scene.h"
 
+// How often the frame-rate report is printed, in frames. The 3D scene is the
+// first thing in this game with a performance budget worth arguing about, and
+// docs/v2-presentation.md has no measured triangle or framerate figure to
+// argue from -- so the frame loop measures itself and says so, and
+// tools/emu/n64emu.py captures it in rom.log.
+#define FRAME_REPORT_INTERVAL 120
+
+static void report_frame_rate(void)
+{
+    static uint64_t lastTicks = 0;
+    static int frames = 0;
+
+    if (++frames < FRAME_REPORT_INTERVAL) return;
+
+    uint64_t now = get_ticks();
+    if (lastTicks != 0)
+    {
+        uint32_t microseconds = TICKS_TO_US(now - lastTicks) / frames;
+        debugf("perf: %lu us/frame (%lu.%02lu fps)\n", microseconds,
+               1000000u / microseconds, (100000000u / microseconds) % 100);
+    }
+    lastTicks = now;
+    frames = 0;
+}
+
 int main(void)
 {
     // ares implements the N64's ISViewer debug port, so this makes every
@@ -37,5 +62,7 @@ int main(void)
         /* RDPQ detach handles vsync, no need for wait_ms */
         
         game_update_input();
+
+        report_frame_rate();
     }
 }

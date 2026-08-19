@@ -4,7 +4,9 @@
 #include <libdragon.h>
 #include <stdbool.h>
 #include <t3d/t3d.h>
+#include <t3d/t3danim.h>
 #include <t3d/t3dmodel.h>
+#include <t3d/t3dskeleton.h>
 
 // Tiny3D setup shared by every screen that draws 3D.
 //
@@ -13,9 +15,9 @@
 // depend on it too), then draw any models, then let their normal rdpq drawing
 // run on top.
 
-// Must match the buffer count passed to display_init. Matrices and viewports
-// are allocated per framebuffer so the CPU cannot overwrite data the RSP is
-// still reading.
+// Must match the buffer count passed to display_init. Matrices, viewports and
+// skeleton poses are allocated per framebuffer so the CPU cannot overwrite
+// data the RSP is still reading.
 #define SCENE_FB_COUNT 3
 
 void scene_init(void);
@@ -32,6 +34,10 @@ void scene_begin_2d(void);
 
 T3DViewport *scene_viewport(void);
 
+// Which of the SCENE_FB_COUNT slots this frame is writing. Only needed by code
+// that keeps its own per-framebuffer data.
+int scene_frame_index(void);
+
 // One world unit is one int16 step of a model's vertex positions, and
 // gltf_to_t3d multiplies Blender units by its --base-scale (64) to produce
 // those. So a character exported 1.8 Blender units tall is 115 units tall
@@ -42,29 +48,139 @@ T3DViewport *scene_viewport(void);
 // Near and far planes for every screen's camera. The near plane has to stay
 // well clear of the geometry: a near plane close to zero makes t3d emit
 // triangles whose screen coordinates overflow, which wedges the RDP with no
-// diagnostic at all (see AGENTS.md).
-#define SCENE_NEAR_PLANE 20.0f
-#define SCENE_FAR_PLANE 600.0f
+// diagnostic at all (see AGENTS.md). The far plane has to clear the whole
+// studio, which is twelve Blender units -- 768 of these -- across.
+#define SCENE_NEAR_PLANE 30.0f
+#define SCENE_FAR_PLANE 3000.0f
 
 // Points the camera at a target. Angles in the projection are degrees.
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees);
 
 // --- Models ---------------------------------------------------------------
+//
+// A model is geometry plus, for a rigged one, a pose. It carries no transform:
+// the same model is drawn at many places by pairing it with a SceneInstances
+// (26 briefcases are one SceneModel and one 26-entry SceneInstances).
+//
+// Textures are not mentioned anywhere here. Each material in the .t3dm names
+// its own `rom:/<name>.sprite`, and Tiny3D loads and caches it -- so two models
+// that share a texture atlas share one copy of it in memory and one upload to
+// the RDP.
 
 typedef struct
 {
     T3DModel *model;
-    sprite_t *texture;
-    // One matrix per framebuffer, cycled by scene_frame_begin.
-    T3DMat4FP *matrices;
+    // Only meaningful when `skinned`. A rigged model must be drawn through its
+    // skeleton even when nothing is animating it, because the rest pose lives
+    // in the skeleton rather than in the vertices.
+    T3DSkeleton skeleton;
+    bool skinned;
 } SceneModel;
 
-// Loads a .t3dm and its texture. `texturePath` may be NULL for an untextured
-// model. Returns false and leaves the struct zeroed on failure.
-bool scene_model_load(SceneModel *out, const char *modelPath, const char *texturePath);
+// Loads a .t3dm, and its skeleton if it has one. Returns false and leaves the
+// struct zeroed on failure.
+bool scene_model_load(SceneModel *out, const char *modelPath);
 void scene_model_free(SceneModel *model);
 
-// Draws a model with the given transform. Rotation is in radians, XYZ Euler.
-void scene_model_draw(SceneModel *model, const float position[3], const float rotation[3], float scale);
+// --- Instances ------------------------------------------------------------
+//
+// Tiny3D has no instancing, so drawing one mesh in 26 places means one
+// recorded mesh and 26 matrices. This owns the matrices.
+
+typedef struct
+{
+    // count * SCENE_FB_COUNT matrices, in uncached memory because the RSP
+    // DMAs them.
+    T3DMat4FP *matrices;
+    int count;
+} SceneInstances;
+
+bool scene_instances_init(SceneInstances *out, int count);
+void scene_instances_free(SceneInstances *instances);
+
+// Rotation is in radians, XYZ Euler. Position is in scene units.
+void scene_instance_set(SceneInstances *instances, int index,
+                        const float position[3], const float rotation[3], float scale);
+
+// Draws the model once, at one instance's transform.
+void scene_model_draw(SceneModel *model, const SceneInstances *instances, int index);
+
+// Draws the model at every instance, setting up its material once rather than
+// once per copy. This is the whole reason a 26-case grid is affordable: the
+// texture is uploaded to the RDP a single time.
+void scene_model_draw_all(SceneModel *model, const SceneInstances *instances);
+
+// As scene_model_draw_all, but calls back between copies so the caller can
+// change RDP state per instance. Used for case numbers.
+typedef void (*SceneInstanceCallback)(void *userData, int index);
+void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instances,
+                                 SceneInstanceCallback callback, void *userData);
+
+// --- Animation ------------------------------------------------------------
+//
+// Animation is skeletal, and only skeletal: Tiny3D's converter reads glTF
+// animation channels that target a bone and silently drops every other kind,
+// so an object-level keyframe in Blender produces a model with no animation in
+// it at all. Anything that has to move gets an armature, even a telephone.
+
+typedef struct
+{
+    T3DAnim anim;
+    bool valid;
+} SceneAnim;
+
+// Starts a named animation on a model's skeleton. The name is the Blender
+// action's name. Returns false if the model has no such animation, which is
+// not fatal: the model then simply stays in its rest pose.
+bool scene_anim_start(SceneModel *model, SceneAnim *out, const char *name, bool loop);
+void scene_anim_stop(SceneAnim *anim);
+void scene_anim_update(SceneAnim *anim, float deltaSeconds);
+
+// Recalculates a rigged model's matrices from its current pose. Call once per
+// frame after updating every animation attached to it, and before drawing.
+void scene_model_pose_update(SceneModel *model);
+
+// One frame at the display's rate, for the animation clock. Timing everywhere
+// else in this game is counted in frames (see AGENTS.md), so this keeps
+// animation speed consistent with that rather than with wall-clock time.
+#define SCENE_FRAME_SECONDS (1.0f / 60.0f)
+
+// --- Texture atlases ------------------------------------------------------
+//
+// Several models draw the same mesh many times against different parts of one
+// texture: 26 case numbers from one atlas, two button labels from one dome.
+// The selection is made by moving the RDP tile's origin, which costs a single
+// command per copy and no extra texture memory or geometry.
+//
+// **The origin moves backwards.** The RDP addresses the texture as (S - SL),
+// where SL is the tile's origin, so raising SL samples *earlier* in the
+// texture, not later. A model whose UVs sit on the first cell can therefore
+// only ever reach that cell and the ones before it, which is none -- it just
+// samples out of range and draws nothing.
+//
+// So every atlased model is authored with its UVs on the *last* cell it will
+// ever need, the anchor below, and the window slides back from there. Get this
+// backwards and the model renders as a blank rectangle with no error anywhere.
+
+// Where each atlased model's UVs are authored. These have to match
+// tools/blender_build_assets.py and tools/gen_model_textures.py.
+#define SCENE_NUMBER_CELL_WIDTH 12
+#define SCENE_NUMBER_CELL_HEIGHT 10
+#define SCENE_NUMBER_COLUMNS 5
+#define SCENE_NUMBER_ANCHOR_X 48
+#define SCENE_NUMBER_ANCHOR_Y 50
+
+// The two buttons: DEAL is the left half of the texture, NO DEAL the right,
+// and the dome's UVs are authored on the right half.
+#define SCENE_BUTTON_LABEL_WIDTH 32
+#define SCENE_BUTTON_ANCHOR_X 32
+
+// Selects the atlas cell at (cellX, cellY) for a model whose UVs are authored
+// at (anchorX, anchorY). Only valid after the model's material has been
+// applied, i.e. from inside a scene_model_draw_all_custom callback.
+void scene_atlas_window(int anchorX, int anchorY, int cellX, int cellY);
+
+// Selects a case number, 1..26.
+void scene_number_window(int number);
 
 #endif // SCENE_H
