@@ -886,8 +886,11 @@ notes at the right time" and a useless one for "does it fit".
    another.
 6. **Nobody has shipped MID64 on this hardware.** Section 1 argues why that is
    acceptable and what the fallback is, but the first bug found will be ours.
-7. **Headless verification.** The emulator harness deliberately opens no audio
-   device. Verifying "does the ROM make the right noise" without a person
+7. ~~**Headless verification.**~~ **Partly answered.** `make emu EMU_FLAGS=--audio`
+   opens a real device pointed at a null sink, so the AI drains at the right
+   rate; and every cue logs `sound: missing <path>` if its asset is absent, so a
+   mis-wired cue is visible without hearing anything. What is still missing is
+   any check that the *right* sound played. Verifying "does the ROM make the right noise" without a person
    listening needs either an ares audio sink or a ROM-side assertion — for
    example logging every cue it fires, which `debugf` already carries to `rom.log`
    and which would catch a mis-wired cue without hearing anything.
@@ -907,7 +910,50 @@ notes at the right time" and a useless one for "does it fit".
 
 ---
 
-## 12. Milestones
+## 12. What building the whole soundtrack showed (2026-08-20)
+
+**The music is generated, and that is a real answer rather than a placeholder
+excuse.** `tools/compose_cues.py` writes fifteen cues as per-part MIDI in the
+same shape Ableton exports, so they merge through the same `make songs` path as
+the hand-written theme and any one of them can be replaced by opening its folder
+and re-exporting. All of it is G Mixolydian on the four presets the bank
+carries; tempo moves where the beat does (96 for the banker's call, 112 for the
+ending that loses, 120 for the million).
+
+**A "voice" being a region is what set the whole channel budget.** The
+overdriven guitar shipped as two stacked layers, so a thirteen-note arrangement
+needed twenty-two voices, twenty-four channels of reservation, and left two for
+sound effects. `sf_subset.py --max-layers 1` drops the second layer for 488
+bytes — the layers share nearly all their samples — and was judged
+indistinguishable in an A/B. That single decision is where the seven-voice
+effects pool came from.
+
+**Sound effects stream, and the reason is a landmine rather than a measurement.**
+Preloading (`WAV64_STREAMING_NONE`) is the right choice for frame time and was
+what this did first. It asserts: libdragon's preload path invalidates a cache
+line range and requires address *and length* to be sixteen-byte aligned
+(`wav64.c:246`), while the length follows from the sample count. Our own samples
+could be padded to suit; a WAV somebody drops into `assets/sfx/` could not, and
+it would fail as a boot-time assertion in `n64sys.c` with nothing pointing at
+their file. Streaming costs microseconds. That costs an afternoon.
+
+**Two judgements ended up in the sound layer rather than the rules**, and both
+belong there. The reveal tiers are inverted — a revealed case is *removed* from
+the board, so the million is the bad one — and the ending is chosen by what the
+player walks away with rather than by the outcome flag, because taking the deal
+is not losing and keeping a case that held a rubber duck is not winning. The
+rules never compute what the player could have had, so the ten-thousand
+threshold is a judgement about an amount and is written down as one.
+
+**Two cues existed only as silence before this.** A rejected action had no sound
+because neither call site had an `else` to hang one on, and silence there reads
+as a dropped input rather than a refusal. And the grid cursor now clicks only
+when it actually moved, because `grid_move_cursor_masked` returns its argument
+unchanged when the cursor is already on the last selectable cell — a sound hung
+off the button press fires on a dead input every time, near the end of every
+game.
+
+## 13. Milestones
 
 Each is independently audible, and none blocks the others' assets.
 
@@ -916,10 +962,10 @@ Each is independently audible, and none blocks the others' assets.
 | A0 | Pipeline: Ableton → merged MIDI → MID64 → ROM, Makefile rules, `make songs` | **done** |
 | A1 | `audio_init`/`mixer_init`, the per-frame poll, frame cost re-measured per camera | **done** — and it found the headroom problem in section 10 |
 | A2 | The bank: audition candidates, pick one, `make bank`, and play `menu_warmup` → `menu_main` on the menu | **done** — thirteen auditioned, Combo C chosen, 60 fps on the menu |
-| A3 | The SFX layer: the twelve samples, the pool, pitch variation | |
-| A4 | The cue sheet wired, including the inverted reveal tiers | |
-| A5 | Stings, crowd, room tone | |
-| A6 | Settings: volume and mute | |
+| A3 | The SFX layer: the twelve samples, the pool, pitch variation | **done** — `tools/gen_sfx.py`, 137 KB, streamed (see below) |
+| A4 | The cue sheet wired, including the inverted reveal tiers | **done** |
+| A5 | Stings, crowd, room tone | **done** — fifteen cues from `tools/compose_cues.py` |
+| A6 | Settings: volume and mute | **done** — two buses, no persistence |
 | A7 | Hardware pass | **partly done** — A1/A2 verified on a PAL console; it found three defects the emulator could not |
 
 A1 is deliberately first and deliberately small. The riskiest unknown in this
