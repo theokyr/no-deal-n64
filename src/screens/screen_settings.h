@@ -18,6 +18,11 @@ typedef struct
     // so defaulting it on would make the game unbootable on somebody's setup
     // for the sake of a refresh rate.
     bool pal60;
+
+    // Whole steps rather than floats, because the row is drawn as a bar and a
+    // bar has a number of segments. The sound layer holds the real values.
+    int music;
+    int effects;
 } ScreenSettingsState;
 
 // Whether this console can offer PAL60 at all. False on NTSC hardware, where

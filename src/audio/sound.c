@@ -116,6 +116,8 @@ typedef struct
     wav64_t *loop[SoundLoop_Count];
     bool looping[SoundLoop_Count];
     int nextEffectChannel;
+    float musicVolume;
+    float effectsVolume;
 
     SoundMusic cue;
     SoundMusic afterWarmup;
@@ -231,6 +233,8 @@ void sound_init(void)
     }
 
     sound.nextEffectChannel = SOUND_SFX_FIRST;
+    sound.musicVolume = 1.0f;
+    sound.effectsVolume = 1.0f;
     sound.ready = true;
 
     heap_stats_t after;
@@ -364,6 +368,53 @@ void sound_update(void)
     }
 }
 
+static void sound_apply_music_volume(void)
+{
+    // CC7 on every MIDI channel of both synths. A sequence sets its own
+    // expression (CC11) per part, so scaling volume rather than expression
+    // leaves the arrangement's internal balance alone.
+    const int level = (int)(sound.musicVolume * 127.0f + 0.5f);
+    for (int channel = 0; channel < SF64_MIDI_CHANNELS; ++channel)
+    {
+        if (sound.musicSynth) sf64_synth_set_volume(sound.musicSynth, channel, level);
+        if (sound.shortCues) sf64_synth_set_volume(sound.shortCues, channel, level);
+    }
+}
+
+void sound_set_volume(float music, float effects)
+{
+    if (music < 0.0f) music = 0.0f;
+    if (music > 1.0f) music = 1.0f;
+    if (effects < 0.0f) effects = 0.0f;
+    if (effects > 1.0f) effects = 1.0f;
+
+    sound.musicVolume = music;
+    sound.effectsVolume = effects;
+    if (!sound.ready) return;
+
+    sound_apply_music_volume();
+
+    // Loops are already sounding, so they take the new level now rather than
+    // at their next start -- which for room tone would be never.
+    for (int id = 0; id < SoundLoop_Count; ++id)
+    {
+        if (sound.looping[id])
+        {
+            mixer_ch_set_vol(loops[id].channel, effects, effects);
+        }
+    }
+}
+
+float sound_music_volume(void)
+{
+    return sound.musicVolume;
+}
+
+float sound_effects_volume(void)
+{
+    return sound.effectsVolume;
+}
+
 void sound_play(SoundFx fx)
 {
     sound_play_at(fx, 1.0f, 1.0f);
@@ -403,9 +454,10 @@ void sound_play_at(SoundFx fx, float pitch, float volume)
     {
         mixer_ch_set_freq(channel, wave->wave.frequency * pitch);
     }
-    if (volume < 1.0f)
+    const float level = volume * sound.effectsVolume;
+    if (level < 1.0f)
     {
-        mixer_ch_set_vol(channel, volume, volume);
+        mixer_ch_set_vol(channel, level, level);
     }
 }
 
@@ -417,8 +469,15 @@ void sound_loop(SoundLoop which, bool on)
     if (!sound.loop[which]) return;
 
     sound.looping[which] = on;
-    if (on) wav64_play(sound.loop[which], loops[which].channel);
-    else mixer_ch_stop(loops[which].channel);
+    if (on)
+    {
+        wav64_play(sound.loop[which], loops[which].channel);
+        mixer_ch_set_vol(loops[which].channel, sound.effectsVolume, sound.effectsVolume);
+    }
+    else
+    {
+        mixer_ch_stop(loops[which].channel);
+    }
 }
 
 void sound_pump(void)

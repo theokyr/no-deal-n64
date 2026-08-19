@@ -149,6 +149,17 @@ void sound_play_at(SoundFx fx, float pitch, float volume);
 // from whatever already knows whether the condition holds.
 void sound_loop(SoundLoop which, bool on);
 
+// Mix levels, 0..1 each, applied immediately and to anything already sounding.
+//
+// The mixer's own master (mixer_set_vol) is a single scalar across every
+// channel, so two independent sliders cannot come from it. Music is scaled
+// through the synths' MIDI channel volumes and effects through the channels
+// they play on, which is the whole reason the channel budget in this header is
+// laid out as contiguous ranges.
+void sound_set_volume(float music, float effects);
+float sound_music_volume(void);
+float sound_effects_volume(void);
+
 // False when the bank or the sequences did not load.
 bool sound_available(void);
 
