@@ -91,15 +91,26 @@ $(FS_DIR)/%.sprite: $(ASSETS_DIR)/%.png
 $(FS_DIR)/%.sprite: $(MODELS_DIR)/%.png
 	@mkdir -p $(dir $@)
 	@echo "    [SPRITE] $@"
-	$(N64_MKSPRITE) --format CI4 -D ORDERED -o $(FS_DIR) "$<"
+	$(N64_MKSPRITE) --format CI4 -D NONE -o $(FS_DIR) "$<"
 
-# --ignore-materials: the importer otherwise requires Fast64 material custom
-# properties, which our Blender-authored models do not carry. Render state is
-# set up in C instead (see src/scene/).
+# --asset-path tells the converter which directory prefix to rewrite into
+# "rom:/". Our DFS is flat, so it has to be the models directory itself:
+# assets/models/case.png then becomes rom:/case.sprite, which is exactly where
+# the sprite rule above puts it.
+#
+# Models are NOT converted with --ignore-materials any more. That flag writes a
+# zeroed material, which silently costs both the RSP draw flags and every UV
+# (see AGENTS.md); materials now carry Fast64-compatible data written by
+# tools/blender_f3d.py, and the converter sets up tiles and combiners itself.
+#
+# A model with animation also produces <name>.<n>.sdata beside the .t3dm, which
+# Tiny3D streams from ROM at playback time. It lands in $(FS_DIR) and mkdfs
+# picks it up with everything else; it must not be passed through mkasset,
+# because it is read by seeking rather than in one go.
 $(FS_DIR)/%.t3dm: $(MODELS_DIR)/%.glb
 	@mkdir -p $(dir $@)
 	@echo "    [T3D-MODEL] $@"
-	$(T3D_GLTF_TO_3D) --ignore-materials "$<" $@
+	$(T3D_GLTF_TO_3D) --asset-path=$(MODELS_DIR)/ "$<" $@
 	$(N64_BINDIR)/mkasset -c 2 -o $(FS_DIR) $@
 
 $(FS_DIR)/font.font64: $(ASSETS_DIR)/Pacifico-Regular.ttf
@@ -129,12 +140,18 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@echo "    [CC] $<"
 	$(CC) -c $(CFLAGS) -o $@ $<
 
-# --- Model export -----------------------------------------------------------
-# Regenerates assets/models/*.glb from the .blend sources. Only needed after
-# editing art: the .glb files are committed, so a plain `make` does not require
-# Blender.
+# --- Art pipeline -----------------------------------------------------------
+# Three stages, each independently runnable, in increasing order of how much
+# hand work they throw away. A plain `make` runs none of them: the .glb and
+# .png files are committed, so building the ROM needs neither Blender nor
+# Python. See docs/authoring.md.
+#
+#   make models     .blend -> .glb        after editing art          (safe)
+#   make textures   regenerate the placeholder PNGs                  (overwrites)
+#   make blends     regenerate every .blend from scratch             (DESTRUCTIVE)
 BLENDS := $(wildcard $(MODELS_DIR)/*.blend)
 BLENDER ?= blender
+PYTHON ?= python3
 
 models:
 	@for blend in $(BLENDS); do \
@@ -143,6 +160,22 @@ models:
 			--python tools/blender_export_gltf.py -- --out $(MODELS_DIR) || exit 1; \
 	done
 .PHONY: models
+
+textures:
+	$(PYTHON) tools/gen_model_textures.py --out $(MODELS_DIR)
+.PHONY: textures
+
+# Rebuilds the .blend files from tools/blender_build_assets.py, discarding
+# anything an artist has done to them. It is the bootstrap that produced the
+# committed placeholders, kept runnable so the geometry stays reproducible --
+# not part of any normal workflow.
+blends:
+	@echo "This overwrites every $(MODELS_DIR)/*.blend with a generated placeholder."
+	@echo "Ctrl-C now if that is not what you want."
+	@sleep 3
+	$(BLENDER) --background --factory-startup \
+		--python tools/blender_build_assets.py -- --out $(MODELS_DIR)
+.PHONY: blends
 
 # --- Emulator ---------------------------------------------------------------
 # Boots the ROM in ares on a private X server and captures frames, so a build can

@@ -9,11 +9,15 @@ Everything here exists because of a constraint on the N64 side; see the
 comments. The settings are not stylistic preferences and changing them tends to
 produce a model that converts "successfully" and renders as garbage.
 
-We export .glb (one file) because the build converts models with
-`--ignore-materials`: Tiny3D's importer otherwise demands Fast64 material
-custom properties, which these assets do not have. Materials are therefore set
-up in C instead, and the model file carries geometry only -- no texture
-reference -- so there is no reason to split the texture out beside it.
+We export .glb (one file) but deliberately leave the textures out of it. The
+converter reads each material's `f3d_mat` custom property (written by
+`tools/blender_f3d.py`), finds the PNG it names next to the .glb on disk, and
+records a `rom:/<name>.sprite` path that Tiny3D resolves at load time. So the
+image never needs to travel inside the .glb, and embedding it would roughly
+double the size of every committed build input for nothing.
+
+A material without `f3d_mat` is a hard error in the converter, not a warning,
+so this script checks for it up front where the message can name the material.
 """
 
 import argparse
@@ -76,6 +80,37 @@ def check_position_range():
     return True
 
 
+def check_materials():
+    """Every material in the export must carry `f3d_mat`.
+
+    The converter's own diagnostic for a missing one is a C++ exception with no
+    material name in it, which is a poor way to find out that a newly added
+    object still has Blender's default grey.
+    """
+    missing = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        if not obj.data.materials:
+            missing.append(f"{obj.name} (no material at all)")
+            continue
+        for material in obj.data.materials:
+            if material is None:
+                missing.append(f"{obj.name} (empty material slot)")
+            elif "f3d_mat" not in material:
+                missing.append(f"{obj.name} -> {material.name}")
+
+    if missing:
+        print("[export] ERROR: these materials have no f3d_mat custom property:",
+              file=sys.stderr)
+        for entry in missing:
+            print(f"[export]   {entry}", file=sys.stderr)
+        print("[export] Add one with tools/blender_f3d.py, or see docs/authoring.md.",
+              file=sys.stderr)
+        return False
+    return True
+
+
 def select_collection(name):
     bpy.ops.object.select_all(action="DESELECT")
     collection = bpy.data.collections.get(name)
@@ -96,8 +131,11 @@ def main():
     extension = ".glb" if args.format == "glb" else ".gltf"
     out_path = os.path.join(args.out, name + extension)
 
-    if not args.no_check and not check_position_range():
-        sys.exit(1)
+    if not args.no_check:
+        if not check_position_range():
+            sys.exit(1)
+        if not check_materials():
+            sys.exit(1)
 
     use_selection = False
     if args.collection:
@@ -108,7 +146,8 @@ def main():
     bpy.ops.export_scene.gltf(
         filepath=out_path,
         export_format="GLB" if args.format == "glb" else "GLTF_SEPARATE",
-        export_image_format="AUTO",
+        # Textures are read from the PNG beside the .glb, not from inside it.
+        export_image_format="NONE",
         # The N64 tools expect Y up.
         export_yup=True,
         # Bake modifiers (Triangulate, Decimate) into the exported mesh.
@@ -120,8 +159,8 @@ def main():
         # Dropped by the converters, so do not waste file size on them.
         export_tangents=False,
         export_morph=False,
-        # Custom properties are how Fast64 materials would travel, if we were
-        # using them. Harmless to include and needed the day we do.
+        # How the f3d_mat render state travels. Non-negotiable: without it the
+        # converter has no material data and refuses the file.
         export_extras=True,
         export_cameras=False,
         export_lights=False,
