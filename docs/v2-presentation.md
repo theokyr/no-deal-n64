@@ -611,6 +611,15 @@ separate slab with a gap between it and the body, so the weighting is
 unambiguous. The general rule: if two parts move relative to each other, they
 must not share a plane.
 
+**A prize comes out the way the lid went.** Once the lid fell forward, the
+prize rising vertically out of the case was climbing out of the back of its own
+lid. It travels along Z now, with just enough lift to clear the lip, and it
+starts behind the hinge rather than level with it -- otherwise the two pass
+through each other while the lid is still swinging. The flash follows the same
+line at about two thirds the speed, so the prize pulls away from it: at this
+distance there is no other depth cue, and that parallax is most of what sells
+the prize as coming *out* rather than as appearing in front.
+
 **Three hinges before one read.** The animation being correct is not the same
 as the animation being visible, and the first two versions were both correct.
 Hinged at the top the lid swings up into the camera, which is almost pure

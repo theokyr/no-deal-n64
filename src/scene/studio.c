@@ -247,7 +247,15 @@ static const StudioPrizeProp prizeProps[StudioPrize_Count] = {
 #define REVEAL_RISE_END 0.68f
 #define REVEAL_BURST_START 0.46f
 #define REVEAL_BURST_GROW 0.22f
-#define REVEAL_BURST_END 0.88f
+#define REVEAL_BURST_END 0.92f
+
+// The flash travels the same line as the prize but takes half again as long
+// over it, so the prize pulls away from it. Two things moving out of the same
+// hole at the same speed are one thing; at different speeds they separate in
+// depth, and on a screen with no other depth cue at this distance that
+// parallax is most of what sells the prize as coming *out* rather than as
+// appearing in front.
+#define REVEAL_BURST_TRAVEL 0.46f
 
 // The prize ends up clear above the open case rather than sitting in it: a
 // prop the size of a fist inside a case the size of a hand is unreadable at
@@ -256,12 +264,23 @@ static const StudioPrizeProp prizeProps[StudioPrize_Count] = {
 // about a tenth of a unit of clear air above the case before it is standing in
 // the row above and looks like it came out of the wrong one.
 #define REVEAL_PRIZE_BASE 0.06f
-#define REVEAL_PRIZE_HEIGHT 0.26f
 
-// The prize sits *in* the case, so it is at the case's own depth -- not in
-// front of it. At 0.17 it floated clear of the closed lid and was visible
-// before anything had opened, which gave the whole reveal away.
-#define REVEAL_PRIZE_DEPTH 0.015f
+// The prize comes *out* of the case rather than up out of it, because the lid
+// now falls forward and the case opens towards the viewer -- a prize rising
+// vertically out of a case whose lid is lying flat in front of it is climbing
+// out of the back of its own lid. So the travel is mostly along Z, with just
+// enough lift to clear the lip.
+#define REVEAL_PRIZE_LIFT 0.07f
+#define REVEAL_PRIZE_OUT 0.34f
+#define REVEAL_BURST_OUT 0.13f
+
+// The prize starts at the back of the case, not the middle of it. Two reasons.
+// At 0.17 it floated clear of the closed lid entirely and was visible before
+// anything had opened, which gave the reveal away. And at 0.015 it still began
+// its travel level with the lid's hinge, so the two passed through each other
+// while the lid was still swinging down. Starting behind the hinge gives it the
+// length of the case to get moving before it reaches anything.
+#define REVEAL_PRIZE_DEPTH (-0.035f)
 // Deliberately not much bigger than the case. A flash that fills the frame
 // hides the thing it is meant to be drawing attention to, which is what the
 // first version of it did.
@@ -444,8 +463,8 @@ static void studio_place_reveal(Studio *pStudio)
         const float rise = ramp(progress, REVEAL_RISE_START, REVEAL_RISE_END);
         const float position[3] = {
             base[0],
-            base[1] + REVEAL_PRIZE_BASE + rise * REVEAL_PRIZE_HEIGHT,
-            base[2] + REVEAL_PRIZE_DEPTH,
+            base[1] + REVEAL_PRIZE_BASE + rise * REVEAL_PRIZE_LIFT,
+            base[2] + REVEAL_PRIZE_DEPTH + rise * REVEAL_PRIZE_OUT,
         };
         set_instance(pStudio, prop->model, 0, position, (float[3]){0, 0, 0}, prop->scale);
         scene_instances_set_visible(&pStudio->placements[prop->model], 1);
@@ -458,10 +477,13 @@ static void studio_place_reveal(Studio *pStudio)
     {
         const float grow = ramp(progress, REVEAL_BURST_START,
                                 REVEAL_BURST_START + REVEAL_BURST_GROW);
+        // Same line as the prize, further back along it.
+        const float trail = ramp(progress, REVEAL_BURST_START,
+                                 REVEAL_BURST_START + REVEAL_BURST_TRAVEL);
         const float position[3] = {
             base[0],
-            base[1] + REVEAL_PRIZE_BASE + REVEAL_PRIZE_HEIGHT + 0.02f,
-            base[2] + 0.005f,
+            base[1] + REVEAL_PRIZE_BASE + 0.02f + trail * REVEAL_PRIZE_LIFT * 0.5f,
+            base[2] + REVEAL_PRIZE_DEPTH + trail * REVEAL_BURST_OUT,
         };
 
         // Yaw towards the eye. Our cameras are near enough level that turning
