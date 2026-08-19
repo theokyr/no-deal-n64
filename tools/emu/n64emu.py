@@ -268,6 +268,11 @@ class Ares:
             "Audio/Driver": "ALSA" if self.audio else "None",
             "Audio/Frequency": "48000",
             "Audio/Latency": "20",
+            # Blocking means ares paces emulation to the audio device draining,
+            # which is how a desktop ares is normally configured and is the only
+            # way this harness can see a pacing problem at all. With it off, a
+            # ROM whose audio starves still reports a clean sixty.
+            "Audio/Blocking": "true" if self.audio else "false",
             "Input/Driver": "SDL",
             # With no window manager the window never gains focus, and ares
             # pauses a defocused emulator by default.
