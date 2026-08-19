@@ -45,6 +45,15 @@ endif
 export N64_INST
 
 include $(N64_INST)/include/n64.mk
+
+# Tiny3D provides the 3D renderer and the gltf -> .t3dm model converter. It is
+# a separate library that installs alongside libdragon; see README.md.
+ifeq ($(wildcard $(N64_INST)/include/t3d.mk),)
+$(info Tiny3D was not found at $(N64_INST)/include/t3d.mk.)
+$(info Install it (see README.md) -- the 3D scenes need it.)
+$(error Tiny3D is required)
+endif
+include $(N64_INST)/include/t3d.mk
 endif # N64_REQUIRED
 
 SRC_DIR := src
@@ -63,14 +72,35 @@ $(shell mkdir -p $(OBJDIRS))
 ASSETS_DIR := assets
 FS_DIR := filesystem
 
+MODELS_DIR := $(ASSETS_DIR)/models
+
 FS_SPRITES := $(patsubst $(ASSETS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(ASSETS_DIR)/*.png))
+# Model textures are converted separately: they are sampled by the 3D renderer,
+# where a 64x64 CI4 sprite costs 2 KB of the RDP's 4 KB of texture memory. AUTO
+# would pick RGBA16 and not fit.
+FS_MODEL_TEXTURES := $(patsubst $(MODELS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(MODELS_DIR)/*.png))
+FS_MODELS := $(patsubst $(MODELS_DIR)/%.glb,$(FS_DIR)/%.t3dm,$(wildcard $(MODELS_DIR)/*.glb))
 FS_FONTS := $(FS_DIR)/font.font64
-FS_FILES := $(FS_SPRITES) $(FS_FONTS)
+FS_FILES := $(FS_SPRITES) $(FS_MODEL_TEXTURES) $(FS_MODELS) $(FS_FONTS)
 
 $(FS_DIR)/%.sprite: $(ASSETS_DIR)/%.png
 	@mkdir -p $(dir $@)
 	@echo "    [SPRITE] $@"
 	$(N64_MKSPRITE) --format AUTO -o $(FS_DIR) "$<"
+
+$(FS_DIR)/%.sprite: $(MODELS_DIR)/%.png
+	@mkdir -p $(dir $@)
+	@echo "    [SPRITE] $@"
+	$(N64_MKSPRITE) --format CI4 -D ORDERED -o $(FS_DIR) "$<"
+
+# --ignore-materials: the importer otherwise requires Fast64 material custom
+# properties, which our Blender-authored models do not carry. Render state is
+# set up in C instead (see src/scene/).
+$(FS_DIR)/%.t3dm: $(MODELS_DIR)/%.glb
+	@mkdir -p $(dir $@)
+	@echo "    [T3D-MODEL] $@"
+	$(T3D_GLTF_TO_3D) --ignore-materials "$<" $@
+	$(N64_BINDIR)/mkasset -c 2 -o $(FS_DIR) $@
 
 $(FS_DIR)/font.font64: $(ASSETS_DIR)/Pacifico-Regular.ttf
 	@mkdir -p $(dir $@)
@@ -98,6 +128,21 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	$(CC) -c $(CFLAGS) -o $@ $<
+
+# --- Model export -----------------------------------------------------------
+# Regenerates assets/models/*.glb from the .blend sources. Only needed after
+# editing art: the .glb files are committed, so a plain `make` does not require
+# Blender.
+BLENDS := $(wildcard $(MODELS_DIR)/*.blend)
+BLENDER ?= blender
+
+models:
+	@for blend in $(BLENDS); do \
+		echo "    [BLENDER] $$blend"; \
+		$(BLENDER) --background "$$blend" --factory-startup \
+			--python tools/blender_export_gltf.py -- --out $(MODELS_DIR) || exit 1; \
+	done
+.PHONY: models
 
 # --- Host tests -------------------------------------------------------------
 # src/logic/ is platform-independent C, so the rules can be tested with the host

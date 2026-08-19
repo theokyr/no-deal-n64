@@ -10,4 +10,4 @@ filesystem
 *.sym
 *.lst
 *.stripped
-*.pak
+*.pak*.blend1
