@@ -61,7 +61,8 @@ against the old header.
 | `tests/test_nodeal.c` | Host tests for `src/logic` and `src/ui`. |
 | `assets/` | Source art (PNG/PSD) and the TTF. Checked in. |
 | `assets/models/` | `.blend` sources, committed `.glb` build inputs, textures. |
-| `tools/*.py` | Headless Blender scripts. |
+| `tools/*.py` | Headless Blender scripts, and the audio pipeline (see below). |
+| `src/audio/sound.c/.h` | The sound layer: music, stings, effects, the channel budget. |
 | `docs/v2-presentation.md` | The 3D plan: renderer choice, limits, assets, milestones. |
 | `docs/v2-audio.md` | **Read this before touching sound.** Engine choice, channel budget, cue sheet. |
 | `assets/music/` | Per-part MIDI from Ableton, the merged SMFs, the SoundFont bank. |
@@ -380,6 +381,18 @@ short version of what will otherwise cost you an afternoon:
   render heavily call it several times a frame around the 3D pass.
 - **A stereo `wav64` occupies two consecutive mixer channels** and it is
   forbidden to touch `ch+1` until it stops. Keep sound effects mono.
+- **A "voice" is a region, not a note.** SF64 starts every region of a preset
+  that matches the key, so a two-layer patch costs two mixer voices per note and
+  a thirteen-note arrangement can need twenty-two. `MAX_LAYERS` in
+  `assets/music/bank.recipe` is the cheapest polyphony there is; under-reserving
+  steals voices, and what it steals is whatever the mixer picks next.
+- **Sound effects stream rather than preload**, and `src/audio/sound.c` says why
+  at length: libdragon's preload path asserts on any sample whose length does
+  not leave its buffer sixteen-byte aligned, which our generated files could
+  satisfy and a replacement dropped into `assets/sfx/` could not.
+- **`tools/compose_cues.py` writes the music that nobody wrote by hand**, as
+  per-part MIDI in the same shape Ableton exports, so `make songs` merges it
+  identically and any single cue can be replaced without touching the others.
 - **We ship four instruments, not a bank.** `make bank` trims a SoundFont to the
   presets and percussion keys the songs actually sound, which took one candidate
   from 999,459 to 35,716 bytes of SF64 while rendering bit-identical audio. It is
