@@ -64,6 +64,15 @@ SHDR = 46
 
 SAMPLE_PADDING = 46      # zero sample points required after each sample
 
+# Samples whose loop is shorter than this are never resampled. A short loop is a
+# single cycle of a waveform, so its *length is its pitch* -- and resampling can
+# only land the new loop points on whole samples, which detunes it. The trumpet
+# in this game loops over twenty samples: a one-sample error there is 84 cents,
+# most of a semitone, and it is audible immediately. Those samples are also the
+# small ones, so refusing to touch them costs almost nothing in ROM; the savings
+# are all in the drums, which loop over thousands of samples and do not care.
+LOOP_PITCH_SAMPLES = 2048
+
 
 # --- reading -----------------------------------------------------------------
 
@@ -284,6 +293,7 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
     new_smpl = bytearray()
     new_shdr = bytearray()
     resampled = 0
+    skipped_for_pitch = 0
     for new_index, old_index in enumerate(sorted(keep_samples)):
         record = shdr[old_index]
         start, end, loop_start, loop_end, rate = struct.unpack("<IIIII", record[20:40])
@@ -294,16 +304,23 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
         # SF64 streams every sounding voice from ROM, so a sample's rate is a
         # per-frame DMA cost and not only a ROM one. Halving it halves the bytes
         # a held note pulls off the cartridge every audio buffer.
-        if resample_hz and rate > resample_hz and length > 1:
+        loop_length = loop_end - loop_start
+        pitch_critical = 0 < loop_length < LOOP_PITCH_SAMPLES
+        if resample_hz and rate > resample_hz and length > 1 and not pitch_critical:
             ratio = resample_hz / rate
             data, new_length = resample(data, ratio)
-            loop_start = start + int((loop_start - start) * ratio)
-            loop_end = start + int((loop_end - start) * ratio)
+            # Round rather than truncate. These loops are long enough that the
+            # remaining half-sample cannot be heard as pitch, but it can be heard
+            # as a click if the loop lands off the waveform period.
+            loop_start = start + int(round((loop_start - start) * ratio))
+            loop_end = start + int(round((loop_end - start) * ratio))
             loop_end = min(loop_end, start + new_length)
             loop_start = min(loop_start, loop_end)
             length = new_length
             rate = resample_hz
             resampled += 1
+        elif pitch_critical and resample_hz and rate > resample_hz:
+            skipped_for_pitch += 1
 
         new_smpl += data
         new_smpl += b"\0" * (SAMPLE_PADDING * 2)
@@ -384,6 +401,8 @@ def subset(sf2_bytes, wanted, keep_all_keys=False, verbose=True, lend_kit=False,
 
     if verbose:
         note = f", {resampled} resampled to {resample_hz} Hz" if resampled else ""
+        if skipped_for_pitch:
+            note += f", {skipped_for_pitch} left alone (short loop = its pitch)"
         print(f"  presets {len(phdr) - 1} -> {len(preset_zones)}, "
               f"instruments {len(inst) - 1} -> {len(instrument_zones)}, "
               f"samples {len(shdr) - 1} -> {len(keep_samples)}{note}")

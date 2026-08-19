@@ -11,17 +11,32 @@
 // effects and loops all draw from the same pool, so the split is a decision
 // rather than an accident -- and the groups are contiguous because a per-bus
 // volume has to be applied channel by channel.
+// A voice is a REGION, not a note. SF64 starts every region of a preset that
+// matches the key as part of one note, so a layered instrument costs more than
+// one voice per note -- the overdriven guitar in this bank resolves to two
+// instruments, which turns a thirteen-note peak into a twenty-two-voice one.
+// Reserving sixteen for it stole voices, and what it stole was the drums:
+// snare hits went missing on hardware, which is how this was found.
 #define SOUND_CHANNELS          32
 #define SOUND_MUSIC_FIRST        0
-#define SOUND_MUSIC_VOICES      16   // polyphony for the MID64 sequence
-#define SOUND_STING_FIRST       16
-#define SOUND_STING_VOICES       6   // short musical cues over the music
-#define SOUND_CH_ROOM           22   // studio tone, always on
-#define SOUND_CH_RING           23   // the banker's telephone
-#define SOUND_SFX_FIRST         24
-#define SOUND_SFX_VOICES         7   // round-robin one-shot pool
-// Channel 31 is deliberately left free: a stereo waveform occupies two
-// consecutive channels and it is forbidden to touch the second one.
+#define SOUND_MUSIC_VOICES      24   // measured peak is 22; see tools/ notes
+#define SOUND_STING_FIRST       24
+#define SOUND_STING_VOICES       4   // the warmup peaks at four, unlayered
+#define SOUND_CH_ROOM           28   // studio tone, always on
+#define SOUND_CH_RING           29   // the banker's telephone
+#define SOUND_SFX_FIRST         30
+#define SOUND_SFX_VOICES         2   // NOT ENOUGH -- see below
+// That leaves two channels for sound effects, which is not a working budget and
+// is written here rather than discovered in A3. Something has to give when the
+// effects land, and the options are known: drop the guitar's second layer in
+// the bank (halving the most expensive part), let music steal from itself --
+// MIXER_PRIORITY_SFX is 64 against MIXER_PRIORITY_MUSIC's 192, so the mixer
+// already prefers to sacrifice an effect -- or accept fewer music voices during
+// gameplay than on the menu. Measuring which sounds worst is the work, not
+// picking a number now.
+//
+// Note also that a stereo waveform occupies two consecutive channels and it is
+// forbidden to touch the second one, so keep every effect mono.
 
 typedef enum
 {
