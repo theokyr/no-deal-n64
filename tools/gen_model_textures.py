@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Generate the placeholder base-colour textures for every 3D asset.
+
+These are deliberately crude: flat blocks of colour, a couple of highlights,
+and legible shapes at 64x64. They exist so the whole pipeline -- Blender ->
+glTF -> .t3dm -> ROM -- can be exercised and looked at before an artist gets
+involved. Replacing one is a matter of overwriting the PNG and running
+`make assets`; nothing else knows or cares what is inside it.
+
+    python3 tools/gen_model_textures.py --out assets/models
+
+Two constraints shape all of them:
+
+* **16 colours, 64x64.** Model textures are converted with `mksprite --format
+  CI4`, which is 4 bits per texel: 64x64 is 2 KB, exactly half of the RDP's
+  texture memory, and the palette costs another 2 KB. Anything larger does not
+  fit alongside a second texture. Every image here is quantised to 16 colours
+  before it is written so that conversion is lossless.
+* **Alpha is one bit.** The CI4 palette is stored as RGBA16, so a texel is
+  either opaque or invisible. Billboards are drawn with the RDP's alpha-compare
+  (a "cutout" material), never with blending, so there is nothing in between.
+"""
+
+import argparse
+import os
+
+from PIL import Image, ImageDraw
+
+SIZE = 64
+MAX_COLOURS = 16
+
+# One studio palette, so every asset looks like it came from the same set.
+BLACK = (16, 14, 20, 255)
+NAVY = (28, 30, 66, 255)
+BLUE = (54, 62, 128, 255)
+CYAN = (96, 176, 220, 255)
+WHITE = (238, 240, 248, 255)
+GREY = (128, 130, 142, 255)
+DARKGREY = (72, 74, 86, 255)
+SILVER = (176, 180, 194, 255)
+GOLD = (226, 180, 62, 255)
+AMBER = (168, 118, 30, 255)
+RED = (196, 52, 52, 255)
+DARKRED = (120, 28, 32, 255)
+GREEN = (58, 158, 78, 255)
+DARKGREEN = (30, 96, 52, 255)
+BROWN = (110, 74, 44, 255)
+DARKBROWN = (72, 46, 26, 255)
+CLEAR = (0, 0, 0, 0)
+
+
+def new_image(background=BLACK):
+    return Image.new("RGBA", (SIZE, SIZE), background)
+
+
+def quantise(image):
+    """Reduce to 16 colours while keeping fully transparent texels transparent.
+
+    PIL's quantiser ignores alpha, so a cutout texture round-trips through it
+    with its transparent region turned into whatever colour was nearest. We
+    therefore quantise the colour channels only and re-apply the original alpha
+    as a hard mask afterwards.
+    """
+    alpha = image.getchannel("A").point(lambda a: 255 if a >= 128 else 0)
+    rgb = image.convert("RGB").quantize(colors=MAX_COLOURS - 1, method=Image.MEDIANCUT)
+    out = rgb.convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
+def save(image, out_dir, name):
+    path = os.path.join(out_dir, name + ".png")
+    quantise(image).save(path)
+    print(f"[textures] {path}")
+    return path
+
+
+# --- Tiny bitmap digits ----------------------------------------------------
+# Case numbers are baked into a texture atlas rather than drawn with a font,
+# so we need glyphs that survive being 5 pixels wide. A seven-segment layout is
+# the only thing that reliably does: PIL's default font is 6x11 and turns to
+# mush at this size, and shipping a TTF here would mean a second font in the
+# repo purely for one texture.
+#
+# Segments, in a 5x9 cell: top, top-left, top-right, middle, bottom-left,
+# bottom-right, bottom.
+_SEGMENTS = {
+    "0": "1110111", "1": "0010010", "2": "1011101", "3": "1011011",
+    "4": "0111010", "5": "1101011", "6": "1101111", "7": "1010010",
+    "8": "1111111", "9": "1111011",
+}
+DIGIT_W, DIGIT_H = 5, 9
+
+
+def draw_digit(draw, char, x, y, colour):
+    segments = _SEGMENTS[char]
+    x1, y1 = x + DIGIT_W - 1, y + DIGIT_H - 1
+    ym = y + DIGIT_H // 2
+    if segments[0] == "1": draw.line([(x, y), (x1, y)], fill=colour)
+    if segments[1] == "1": draw.line([(x, y), (x, ym)], fill=colour)
+    if segments[2] == "1": draw.line([(x1, y), (x1, ym)], fill=colour)
+    if segments[3] == "1": draw.line([(x, ym), (x1, ym)], fill=colour)
+    if segments[4] == "1": draw.line([(x, ym), (x, y1)], fill=colour)
+    if segments[5] == "1": draw.line([(x1, ym), (x1, y1)], fill=colour)
+    if segments[6] == "1": draw.line([(x, y1), (x1, y1)], fill=colour)
+
+
+# The atlas geometry. `src/scene/scene.h` has to agree with these three numbers
+# and says so; they are what turns a case number into a tile window.
+NUM_CELL_W, NUM_CELL_H = 12, 10
+NUM_COLUMNS = 5
+
+
+def case_numbers():
+    """1..26 pre-rendered into a 5x6 grid of 12x10 cells.
+
+    One texture and one tile-window change per case, instead of 26 textures or
+    26 sets of UVs. See docs/v2-presentation.md section 6.
+    """
+    image = new_image(CLEAR)
+    draw = ImageDraw.Draw(image)
+    for number in range(1, 27):
+        index = number - 1
+        cx = (index % NUM_COLUMNS) * NUM_CELL_W
+        cy = (index // NUM_COLUMNS) * NUM_CELL_H
+        text = str(number)
+        if len(text) == 1:
+            draw_digit(draw, text, cx + 4, cy + 1, WHITE)
+        else:
+            draw_digit(draw, text[0], cx + 1, cy + 1, WHITE)
+            draw_digit(draw, text[1], cx + 7, cy + 1, WHITE)
+    return image
+
+
+# --- Sets ------------------------------------------------------------------
+
+def studio_floor():
+    image = new_image(NAVY)
+    draw = ImageDraw.Draw(image)
+    # A radial-ish pool of light in the middle, faked with two rings, plus a
+    # grid so the floor reads as a floor when the camera moves.
+    draw.ellipse([8, 8, 55, 55], fill=BLUE)
+    draw.ellipse([20, 20, 43, 43], fill=(70, 82, 150, 255))
+    for i in range(0, SIZE, 16):
+        draw.line([(i, 0), (i, SIZE)], fill=NAVY)
+        draw.line([(0, i), (SIZE, i)], fill=NAVY)
+    return image
+
+
+def studio_wall():
+    image = new_image(NAVY)
+    draw = ImageDraw.Draw(image)
+    # Top third: stage lights. Middle: the show logo bar. Bottom: audience.
+    draw.rectangle([0, 0, 63, 17], fill=BLACK)
+    for x in range(4, 64, 10):
+        draw.ellipse([x, 3, x + 5, 9], fill=GOLD)
+        draw.polygon([(x + 2, 9), (x - 2, 17), (x + 7, 17)], fill=AMBER)
+    draw.rectangle([0, 18, 63, 30], fill=BLUE)
+    draw.rectangle([6, 21, 57, 27], fill=CYAN)
+    # Audience: rows of heads, darker further back.
+    for row, (top, colour) in enumerate(((31, DARKGREY), (42, GREY), (53, DARKGREY))):
+        for x in range(-2 + row * 3, 66, 9):
+            draw.ellipse([x, top, x + 6, top + 6], fill=colour)
+            draw.rectangle([x - 1, top + 5, x + 7, top + 10], fill=BLACK)
+    return image
+
+
+def valueboard():
+    image = new_image(BLACK)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([1, 1, 62, 62], fill=NAVY)
+    draw.rectangle([3, 3, 60, 60], fill=BLUE)
+    # Empty value slots -- the numbers themselves are screen-space text drawn
+    # over the top, so the texture only supplies the housing.
+    for i in range(8):
+        y = 4 + i * 7
+        draw.rectangle([6, y, 57, y + 5], fill=NAVY)
+        draw.rectangle([6, y, 8, y + 5], fill=GOLD if i < 4 else CYAN)
+    return image
+
+
+def banker_office():
+    image = new_image(BLACK)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, 63, 40], fill=(34, 30, 40, 255))
+    draw.rectangle([0, 41, 63, 63], fill=DARKBROWN)
+    # Venetian blinds with city light behind them. The window is deliberately
+    # the brightest thing in the texture: the banker is a black silhouette
+    # standing in front of it, and a dim window would swallow him whole.
+    draw.rectangle([28, 4, 61, 36], fill=(150, 170, 210, 255))
+    for y in range(4, 37, 4):
+        draw.line([(28, y), (61, y)], fill=(70, 82, 112, 255))
+    # A desk lamp's pool of light on the left.
+    draw.ellipse([2, 18, 26, 38], fill=(58, 48, 40, 255))
+    draw.ellipse([8, 24, 20, 33], fill=AMBER)
+    return image
+
+
+# --- Props -----------------------------------------------------------------
+
+def case():
+    image = new_image(SILVER)
+    draw = ImageDraw.Draw(image)
+    # Brushed-metal banding, a seam across the middle, and two latches. The UV
+    # layout puts the lid on the top half and the body on the bottom.
+    for y in range(0, SIZE, 2):
+        draw.line([(0, y), (63, y)], fill=(190, 194, 208, 255))
+    draw.rectangle([0, 30, 63, 33], fill=DARKGREY)
+    draw.rectangle([0, 0, 63, 1], fill=GREY)
+    draw.rectangle([0, 62, 63, 63], fill=GREY)
+    for x in (14, 44):
+        draw.rectangle([x, 27, x + 7, 36], fill=GOLD)
+        draw.rectangle([x + 2, 30, x + 5, 33], fill=AMBER)
+    return image
+
+
+def table():
+    image = new_image(BROWN)
+    draw = ImageDraw.Draw(image)
+    for y in range(0, SIZE, 3):
+        shade = DARKBROWN if (y // 3) % 2 else (126, 86, 52, 255)
+        draw.line([(0, y), (63, y)], fill=shade)
+    draw.rectangle([0, 0, 63, 2], fill=(146, 104, 66, 255))
+    return image
+
+
+def phone():
+    image = new_image(DARKRED)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, 63, 31], fill=RED)          # handset half
+    draw.rectangle([0, 32, 63, 63], fill=DARKRED)     # base half
+    draw.rectangle([4, 6, 59, 12], fill=(150, 40, 40, 255))
+    draw.ellipse([20, 38, 43, 58], fill=BLACK)        # dial
+    draw.ellipse([26, 44, 37, 52], fill=SILVER)
+    return image
+
+
+def button():
+    """One texture, two labels: DEAL on the left half, NO DEAL on the right.
+
+    The dome mesh is UV-mapped to the left half only; the second instance
+    selects the right half by moving the RDP's tile window 32 texels across.
+    That is why the halves have to be exactly 32 wide.
+    """
+    image = new_image(BLACK)
+    draw = ImageDraw.Draw(image)
+    for x0, base, light in ((0, DARKGREEN, GREEN), (32, DARKRED, RED)):
+        draw.rectangle([x0, 0, x0 + 31, 63], fill=base)
+        draw.ellipse([x0 + 3, 3, x0 + 28, 40], fill=light)
+        draw.ellipse([x0 + 8, 7, x0 + 20, 20], fill=WHITE)
+    # Labels, in the same seven-segment style as the case numbers so the two
+    # atlases look related: a solid bar stands in for the word.
+    draw.rectangle([4, 46, 27, 56], fill=WHITE)
+    draw.rectangle([34, 46, 59, 51], fill=WHITE)
+    draw.rectangle([34, 53, 59, 58], fill=WHITE)
+    return image
+
+
+def cash():
+    image = new_image(DARKGREEN)
+    draw = ImageDraw.Draw(image)
+    # A bundle: banded notes with a paper strap.
+    for y in range(0, SIZE, 8):
+        draw.rectangle([0, y, 63, y + 6], fill=GREEN)
+        draw.line([(0, y + 6), (63, y + 6)], fill=DARKGREEN)
+    draw.rectangle([24, 0, 39, 63], fill=GOLD)
+    draw.rectangle([28, 0, 35, 63], fill=AMBER)
+    return image
+
+
+# --- Trash atlas -----------------------------------------------------------
+# Five joke prizes in one 64x64 texture, so all five props cost a single
+# texture load between them. The rects are not a uniform grid: the two extruded
+# props (spoon, pencil) are long and thin and would waste half a square cell.
+TRASH_CELLS = {
+    "duck": (0, 0, 32, 32),
+    "apple": (32, 0, 32, 32),
+    "banana": (0, 32, 32, 32),
+    "spoon": (32, 32, 16, 32),
+    "pencil": (48, 32, 16, 32),
+}
+
+
+def trash():
+    image = new_image(CLEAR)
+    draw = ImageDraw.Draw(image)
+
+    x, y, w, h = TRASH_CELLS["duck"]
+    draw.ellipse([x + 4, y + 14, x + 27, y + 29], fill=GOLD)
+    draw.ellipse([x + 16, y + 4, x + 28, y + 16], fill=GOLD)
+    draw.polygon([(x + 27, y + 9), (x + 31, y + 11), (x + 27, y + 13)], fill=AMBER)
+    draw.point((x + 22, y + 9), fill=BLACK)
+
+    x, y, w, h = TRASH_CELLS["apple"]
+    draw.ellipse([x + 4, y + 8, x + 27, y + 30], fill=RED)
+    draw.ellipse([x + 8, y + 12, x + 15, y + 19], fill=(228, 96, 96, 255))
+    draw.rectangle([x + 15, y + 2, x + 17, y + 9], fill=DARKBROWN)
+    draw.ellipse([x + 17, y + 3, x + 25, y + 8], fill=GREEN)
+
+    x, y, w, h = TRASH_CELLS["banana"]
+    draw.arc([x + 3, y + 2, x + 29, y + 28], start=180, end=330, fill=GOLD, width=6)
+    draw.ellipse([x + 2, y + 12, x + 8, y + 18], fill=DARKBROWN)
+
+    x, y, w, h = TRASH_CELLS["spoon"]
+    draw.ellipse([x + 3, y + 1, x + 12, y + 12], fill=SILVER)
+    draw.rectangle([x + 6, y + 11, x + 9, y + 30], fill=GREY)
+
+    x, y, w, h = TRASH_CELLS["pencil"]
+    draw.rectangle([x + 5, y + 6, x + 10, y + 26], fill=GOLD)
+    draw.polygon([(x + 5, y + 6), (x + 10, y + 6), (x + 7, y + 1)], fill=BROWN)
+    draw.rectangle([x + 5, y + 26, x + 10, y + 31], fill=RED)
+    return image
+
+
+def banker():
+    """A silhouette on transparent background -- the cheapest asset in the game."""
+    image = new_image(CLEAR)
+    draw = ImageDraw.Draw(image)
+    draw.ellipse([22, 4, 42, 24], fill=BLACK)                       # head
+    draw.polygon([(16, 62), (18, 30), (32, 24), (46, 30), (48, 62)], fill=BLACK)
+    draw.polygon([(32, 30), (28, 62), (36, 62)], fill=(30, 28, 36, 255))  # shirt
+    return image
+
+
+BUILDERS = {
+    "studio_floor": studio_floor,
+    "studio_wall": studio_wall,
+    "valueboard": valueboard,
+    "bankeroffice": banker_office,
+    "case": case,
+    "casenums": case_numbers,
+    "table": table,
+    "phone": phone,
+    "button": button,
+    "cash": cash,
+    "trash": trash,
+    "banker": banker,
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="gen_model_textures")
+    parser.add_argument("--out", default="assets/models", help="output directory")
+    parser.add_argument("--only", nargs="*", help="only these texture names")
+    args = parser.parse_args()
+
+    os.makedirs(args.out, exist_ok=True)
+    names = args.only or sorted(BUILDERS)
+    for name in names:
+        if name not in BUILDERS:
+            raise SystemExit(f"unknown texture {name!r}; known: {', '.join(sorted(BUILDERS))}")
+        save(BUILDERS[name](), args.out, name)
+
+
+if __name__ == "__main__":
+    main()
