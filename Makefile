@@ -144,6 +144,20 @@ models:
 	done
 .PHONY: models
 
+# --- Emulator ---------------------------------------------------------------
+# Boots the ROM in ares on a private X server and captures frames, so a build can
+# be checked without a person watching a window. See tools/emu/README.md.
+EMU := tools/emu/n64emu.py
+EMU_FLAGS ?= --shot-at 2,5 --seconds 6
+
+emu: $(TARGET).z64
+	python3 $(EMU) $(TARGET).z64 $(EMU_FLAGS)
+.PHONY: emu
+
+emu-doctor:
+	@python3 $(EMU) --doctor
+.PHONY: emu-doctor
+
 # --- Host tests -------------------------------------------------------------
 # src/logic/ is platform-independent C, so the rules can be tested with the host
 # compiler instead of an emulator. Needs no N64 toolchain.

@@ -6,6 +6,12 @@
 
 int main(void)
 {
+    // ares implements the N64's ISViewer debug port, so this makes every
+    // debugf() -- including libdragon's own assertion and RSP crash dumps --
+    // land in the emulator's output, where tools/emu/n64emu.py captures it.
+    // On real hardware without an IS-Viewer this is a no-op.
+    debug_init_isviewer();
+
     game_init();
 
     while (1)
