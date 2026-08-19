@@ -66,6 +66,9 @@ def parse_args(argv):
     parser.add_argument("--poses", action="store_true",
                         help="author the standard action set on the rig "
                              "(implies --keep-rig)")
+    parser.add_argument("--rig", choices=("full", "minimal"), default="full",
+                        help="'minimal' dissolves every bone the actions never "
+                             "touch into its nearest surviving ancestor")
     return parser.parse_args(argv)
 
 
@@ -178,6 +181,114 @@ def scale_to_height(obj, height):
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     bpy.ops.object.select_all(action="DESELECT")
     print(f"[prepare] scaled by {factor:.4f} to {height} units tall")
+
+
+# The bones the authored actions actually rotate, plus the spine they hang off.
+# Everything else in the source rig -- toes, shoulders, an upper chest, hands,
+# and six twist bones -- is never keyframed by author_poses, so a vertex
+# weighted to one of them moves exactly as if it were weighted to its parent.
+#
+# Dissolving them is therefore free in the picture and not free at all in the
+# frame. A bone costs twice: a matrix built, multiplied and converted to fixed
+# point every time the pose is recalculated, and -- the expensive half -- a
+# separate vertex load on the RSP, because a skinned part can only reference
+# one bone at a time. Thirty-one bones over three hundred triangles is ten
+# triangles per load, which is close to the worst batching t3d can be given.
+MINIMAL_RIG = (
+    "Root", "Hips", "Spine", "Chest", "Head",
+    "LeftUpperArm", "LeftLowerArm", "RightUpperArm", "RightLowerArm",
+)
+
+
+def reduce_rig(mesh, keep_names):
+    """Dissolve every bone outside `keep_names` into its nearest kept ancestor.
+
+    A dissolve is two halves that have to agree: the mesh's vertex group is
+    merged into the ancestor's, and the bone is removed from the armature with
+    its children re-parented past it. Doing only the first leaves a bone that
+    deforms nothing; doing only the second leaves a vertex group naming a bone
+    that is not there, and the exporter drops those vertices' weights on the
+    floor -- which looks like part of the character being left behind at the
+    origin.
+    """
+    armature = mesh.parent
+    if armature is None or armature.type != "ARMATURE":
+        return
+
+    keep = set(keep_names)
+    # Resolve names through the same alias table the poses use, so a rig from
+    # the other source tool keeps the joints the actions will look for.
+    resolved = set()
+    bone_names = {bone.name for bone in armature.data.bones}
+    for wanted in keep:
+        for candidate in (wanted,) + BONE_ALIASES.get(wanted, ()):
+            if candidate in bone_names:
+                resolved.add(candidate)
+                break
+
+    # Anything at the top of the tree has to survive whatever the list says:
+    # a rig with no root is not a rig.
+    for bone in armature.data.bones:
+        if bone.parent is None:
+            resolved.add(bone.name)
+
+    fold = {}
+    for bone in armature.data.bones:
+        if bone.name in resolved:
+            continue
+        parent = bone.parent
+        while parent is not None and parent.name not in resolved:
+            parent = parent.parent
+        fold[bone.name] = parent.name if parent else None
+
+    if not fold:
+        return
+
+    # Weights first, while the groups still line up with bones.
+    for name, target in fold.items():
+        group = mesh.vertex_groups.get(name)
+        if group is None:
+            continue
+        if target is not None:
+            into = mesh.vertex_groups.get(target) or mesh.vertex_groups.new(name=target)
+            moved = []
+            for vert in mesh.data.vertices:
+                for entry in vert.groups:
+                    if entry.group == group.index and entry.weight > 0.0:
+                        moved.append((vert.index, entry.weight))
+                        break
+            for index, weight in moved:
+                into.add([index], weight, "ADD")
+        mesh.vertex_groups.remove(group)
+
+    # Then the bones, deepest first, so a child is always re-parented onto a
+    # bone that still exists.
+    def depth_of(name):
+        depth, bone = 0, armature.data.bones[name]
+        while bone.parent is not None:
+            depth += 1
+            bone = bone.parent
+        return depth
+
+    order = sorted(fold.keys(), key=depth_of, reverse=True)
+
+    previous = bpy.context.view_layer.objects.active
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.mode_set(mode="EDIT")
+    edit_bones = armature.data.edit_bones
+    for name in order:
+        bone = edit_bones.get(name)
+        if bone is None:
+            continue
+        for child in list(bone.children):
+            child.use_connect = False
+            child.parent = bone.parent
+        edit_bones.remove(bone)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.objects.active = previous
+
+    print(f"[prepare] rig reduced to {len(armature.data.bones)} bones "
+          f"(dissolved {len(fold)})")
 
 
 def make_rigid_weights(obj):
@@ -503,6 +614,9 @@ def main():
                 bpy.data.objects.remove(obj, do_unlink=True)
         print("[prepare] dropped the rig (static mesh)")
 
+    if keep_rig and args.rig == "minimal":
+        reduce_rig(body, MINIMAL_RIG)
+
     final_tris = decimate_to(body, args.tris)
     scale_to_height(body, args.height)
     simplify_material(body, args.texture_size, args.out_dir, args.name,
@@ -522,7 +636,10 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
 
     print(f"[prepare] wrote {blend_path}")
-    print(f"[prepare] RESULT name={args.name} tris={final_tris} "
+    bones = 0
+    if body.parent is not None and body.parent.type == "ARMATURE":
+        bones = len(body.parent.data.bones)
+    print(f"[prepare] RESULT name={args.name} tris={final_tris} bones={bones} "
           f"texture={args.texture_size}x{args.texture_size}")
 
 
