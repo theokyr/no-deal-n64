@@ -32,6 +32,20 @@ void scene_begin_2d(void);
 
 T3DViewport *scene_viewport(void);
 
+// One world unit is one int16 step of a model's vertex positions, and
+// gltf_to_t3d multiplies Blender units by its --base-scale (64) to produce
+// those. So a character exported 1.8 Blender units tall is 115 units tall
+// here, and cameras have to be placed at tens or hundreds of units, not at
+// single digits. Getting this wrong puts the camera inside the model.
+#define SCENE_UNITS_PER_BLENDER_UNIT 64.0f
+
+// Near and far planes for every screen's camera. The near plane has to stay
+// well clear of the geometry: a near plane close to zero makes t3d emit
+// triangles whose screen coordinates overflow, which wedges the RDP with no
+// diagnostic at all (see AGENTS.md).
+#define SCENE_NEAR_PLANE 20.0f
+#define SCENE_FAR_PLANE 600.0f
+
 // Points the camera at a target. Angles in the projection are degrees.
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees);
 

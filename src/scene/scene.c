@@ -21,7 +21,8 @@ void scene_init(void)
 
     // A sensible default so a screen that forgets to place the camera still
     // renders something recognisable rather than a blank frame.
-    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(60.0f), 0.5f, 100.0f);
+    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(60.0f),
+                               SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
 
     initialised = true;
 }
@@ -56,12 +57,19 @@ void scene_frame_begin(color_t clearColor)
 
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees)
 {
-    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(fovDegrees), 0.5f, 100.0f);
+    t3d_viewport_set_projection(&viewport, T3D_DEG_TO_RAD(fovDegrees),
+                               SCENE_NEAR_PLANE, SCENE_FAR_PLANE);
     t3d_viewport_look_at(&viewport, eye, target, &(fm_vec3_t){{0, 1, 0}});
 }
 
 void scene_begin_2d(void)
 {
+    // t3d hands triangles to the RDP from the RSP, which rdpq's state tracking
+    // knows nothing about, so it cannot insert the syncs it normally would.
+    // Sync here before changing RDP state for the 2D pass.
+    rdpq_sync_pipe();
+    rdpq_sync_tile();
+
     // t3d leaves the RDP configured for 3D (depth test, its own combiner). The
     // sprite and text drawing assumes the plain 2D setup, and in particular
     // must not depth-test against the scene it is drawn over.
@@ -146,6 +154,16 @@ void scene_model_draw(SceneModel *model, const float position[3], const float ro
     {
         rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
     }
+
+    // Models are converted with --ignore-materials, which writes a zeroed
+    // material, and t3d_model_draw_material() skips its entire body when
+    // colorCombiner is 0 -- including the t3d_state_set_drawflags() call that
+    // tells the RSP which vertex attributes to emit. Nothing else sets them, so
+    // without this the RSP produces triangles the RDP mode does not expect and
+    // the RDP wedges silently, drawing nothing for the rest of the run.
+    // Tiny3D's own material-less examples set the flags by hand the same way.
+    t3d_state_set_drawflags(T3D_FLAG_DEPTH | T3D_FLAG_SHADED | T3D_FLAG_CULL_BACK
+                            | (model->texture ? T3D_FLAG_TEXTURED : 0));
 
     t3d_matrix_push(&model->matrices[frameIndex]);
     t3d_model_draw(model->model);
