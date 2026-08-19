@@ -16,6 +16,10 @@
 // Define font ID (assuming it's 1 as set in game.c)
 // #define FONT_PACIFICO 1 // Removed, using fonts.h
 
+// Phase timings, in frames (the game runs at the display refresh rate).
+#define BANKER_OFFER_DELAY_FRAMES 120 // ~2s of "Banker is thinking..."
+#define BOX_REVEAL_DELAY_FRAMES 60    // ~1s showing an opened box
+
 // Helper function prototypes (implementation maybe later or integrated)
 static void screen_playing_change_phase(ScreenPlayingState *pScreenState, PlayingPhase newPhase);
 static void screen_playing_setup_round(ScreenPlayingState *pScreenState);
@@ -47,6 +51,7 @@ ScreenPlayingState *screen_playing_create()
     screen->dealWasAccepted = false;         // Initialize dealWasAccepted
     screen->bankerOfferDelay = 0;            // Initialize banker offer delay
     screen->noDealConfirmNeeded = false;     // Initialize no deal confirmation flag
+    screen->boxRevealDelay = 0;              // Initialize box reveal delay
     screen->currentPhase = Phase_NotStarted; // Will be set in init
 
     // Initialize sprite pointers
@@ -139,7 +144,11 @@ void screen_playing_update(ScreenPlayingState *pScreenState)
         // Check if round goal met, trigger phase change?
         break;
     case Phase_BoxReveal:
-        // Animate reveal? Timer before moving to next state?
+        // Count down the auto-advance delay (see BOX_REVEAL_DELAY_FRAMES).
+        if (pScreenState->boxRevealDelay > 0)
+        {
+            pScreenState->boxRevealDelay--;
+        }
         break;
     case Phase_BankerOffer:
         // Decrement the delay counter if it's still active
@@ -208,17 +217,12 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
             {
                 int textX = SCREEN_WIDTH / 2 - 40; // Center text
                 int textY = centerY + BOX_SPRITE_HEIGHT + 20;
-                char prizeStr[50];
-                sprintf(prizeStr, "%s", revealedBox->prizeDisplayName);
-                // Use body font size and add explicit style selector
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%s", prizeStr);
+                // No intermediate buffer needed, print the string directly
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, textY, "^00%s", revealedBox->prizeDisplayName);
             }
 
             // Draw box number using RDPQ
-            char boxNumStr[5];
-            sprintf(boxNumStr, "#%d", revealedBox->boxNumber);
-            // Use body font size and add explicit style selector
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, centerX, centerY - 20, "^00%s", boxNumStr);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, centerX, centerY - 20, "^00#%d", revealedBox->boxNumber);
         }
         break;
     case Phase_BankerOffer:
@@ -229,7 +233,7 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         // Only show the prompt after the delay
         if (pScreenState->bankerOfferDelay <= 0)
         {
-            char offerString[20];
+            char offerString[24];
             format_prize_display_name(offerString, sizeof(offerString), pScreenState->bankerOffer);
             // Use body font size and add explicit style selector
             rdpq_text_printf(NULL, FONT_SIZE_BODY, 100, 100, "^00%s", offerString);
@@ -270,30 +274,30 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
     case Phase_GameOver:
         // Use H1 font size and add explicit style selector
         rdpq_text_printf(NULL, FONT_SIZE_H1, 100, 80, "^00GAME OVER");
-        char resultString[50];
-        char formattedValue[12];
+        char resultString[64];
+        char formattedValue[24];
 
         // Use the reliable flag
         if (pScreenState->dealWasAccepted)
         {
             format_prize_display_name(formattedValue, sizeof(formattedValue), pScreenState->bankerOffer);
-            sprintf(resultString, "You accepted the offer: %s", formattedValue);
+            snprintf(resultString, sizeof(resultString), "You accepted the offer: %s", formattedValue);
         }
         else if (pScreenState->playerBoxIsSet)
         {
             if (pScreenState->playerBox.prizeDisplayName)
             {
-                sprintf(resultString, "Your box contained: %s", pScreenState->playerBox.prizeDisplayName);
+                snprintf(resultString, sizeof(resultString), "Your box contained: %s", pScreenState->playerBox.prizeDisplayName);
             }
             else
             {
                 format_prize_display_name(formattedValue, sizeof(formattedValue), pScreenState->playerBox.prizeValue);
-                sprintf(resultString, "Your box contained: %s", formattedValue);
+                snprintf(resultString, sizeof(resultString), "Your box contained: %s", formattedValue);
             }
         }
         else
         {
-            sprintf(resultString, "Game finished.");
+            snprintf(resultString, sizeof(resultString), "Game finished.");
         }
         // Use body font size and add explicit style selector
         rdpq_text_printf(NULL, FONT_SIZE_BODY, 50, 120, "^00%s", resultString);
@@ -308,20 +312,16 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
     }
 
     // Draw common UI elements using RDPQ
-    char roundInfo[40];
     if (pScreenState->currentPhase == Phase_Playing)
     {
-        sprintf(roundInfo, "Round: %d Boxes To Open: %d", pScreenState->currentRound, pScreenState->boxesToOpenThisRound - pScreenState->openedBoxesCurrentRound);
-        // Use body font size and add explicit style selector
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, 220, "^00%s", roundInfo);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, 220, "^00Round: %d Boxes To Open: %d",
+                         pScreenState->currentRound,
+                         pScreenState->boxesToOpenThisRound - pScreenState->openedBoxesCurrentRound);
     }
     // Maybe draw player's box number permanently?
     if (pScreenState->playerBoxIsSet)
     {
-        char playerBoxStr[15];
-        sprintf(playerBoxStr, "Your Box: %d", pScreenState->playerBox.boxNumber);
-        // Use body font size and add explicit style selector
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 230, 10, "^00%s", playerBoxStr);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 230, 10, "^00Your Box: %d", pScreenState->playerBox.boxNumber);
     }
 }
 
@@ -334,19 +334,34 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
     switch (pScreenState->currentPhase)
     {
     case Phase_StartingBoxSelection:
-        // No changes needed here
+    {
+        // The 4x7 selection grid has 28 cells for 26 boxes, so cursor movement
+        // can land on a phantom cell. Reject any move that leaves the array.
+        int cursorBefore = pScreenState->cursorIndex;
         view_starting_box_selection_input(pScreenState, keys);
+        if (!is_starting_box_cursor_valid(pScreenState->cursorIndex))
+        {
+            pScreenState->cursorIndex = cursorBefore;
+        }
         if (keys.c[0].start && pScreenState->playerBoxIndex >= 0)
         {
             screen_playing_change_phase(pScreenState, Phase_Playing);
         }
         break;
+    }
     case Phase_Playing:
-        // Store lastOpenedBoxNumber before input to see if it changes
-        int lastOpenedBoxBefore = pScreenState->lastOpenedBoxNumber;
+    {
+        // Snapshot the opened count: the view opens boxes, and a newly opened
+        // box is what drives the transition to the reveal phase.
+        int cursorBefore = pScreenState->cursorIndex;
         int openedBoxesCountBefore = pScreenState->openedBoxesCurrentRound;
 
         view_playing_input(pScreenState, keys);
+
+        if (!is_playing_box_cursor_valid(pScreenState->cursorIndex))
+        {
+            pScreenState->cursorIndex = cursorBefore;
+        }
 
         // Check if a box was newly opened by seeing if the opened boxes count increased
         if (pScreenState->openedBoxesCurrentRound > openedBoxesCountBefore)
@@ -355,16 +370,13 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
             screen_playing_change_phase(pScreenState, Phase_BoxReveal);
         }
         break;
+    }
     case Phase_BoxReveal:
-        // Wait 2 seconds, then auto-transition back to playing or banker offer
-        // This uses a timer approach - in real code, you'd implement a timer
-        static int reveal_counter = 0;
-        reveal_counter++;
-
-        // Auto-transition after brief delay (or with key press)
-        if (reveal_counter > 60 || keys.c[0].A || keys.c[0].start)
+        // Auto-advance once the delay elapses, or immediately on A/Start.
+        // The counter lives in the screen state and is decremented in
+        // screen_playing_update, so it resets properly between games.
+        if (pScreenState->boxRevealDelay <= 0 || keys.c[0].A || keys.c[0].start)
         {
-            reveal_counter = 0;
             pScreenState->revealedBoxIndex = -1;
 
             // Check if round is over
@@ -435,10 +447,9 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
         }
         break;
     case Phase_DealAccepted:
-        // Set the flag
-        pScreenState->dealWasAccepted = true;
-        // Go directly to GameOver without recursion
-        pScreenState->currentPhase = Phase_GameOver;
+        // Unreachable in practice: screen_playing_change_phase promotes
+        // Phase_DealAccepted straight to Phase_GameOver, so input never sees
+        // this phase. Kept only so the switch stays exhaustive.
         break;
     case Phase_GameOver:
         if (keys.c[0].start || keys.c[0].B)
@@ -477,8 +488,11 @@ static void screen_playing_change_phase(ScreenPlayingState *pScreenState, Playin
     {
     case Phase_StartingBoxSelection:
         pScreenState->currentRound = 1;
-        boxes_recalculate_positions(pScreenState->boxes, BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_SELECTION_NUM_ROWS, VIEW_SELECTION_NUM_COLS, VIEW_SELECTION_GAP);
+        boxes_recalculate_positions(pScreenState->boxes, NUM_BOXES, BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_SELECTION_NUM_ROWS, VIEW_SELECTION_NUM_COLS, VIEW_SELECTION_GAP);
         pScreenState->cursorIndex = 0; // Reset for initial selection
+        break;
+    case Phase_BoxReveal:
+        pScreenState->boxRevealDelay = BOX_REVEAL_DELAY_FRAMES;
         break;
     case Phase_Playing:
         // Reset revealed index when entering playing phase
@@ -489,7 +503,7 @@ static void screen_playing_change_phase(ScreenPlayingState *pScreenState, Playin
             screen_playing_prepare_playing_boxes(pScreenState);
             pScreenState->playerBoxIsSet = true;
             pScreenState->cursorIndex = 0; // Reset cursor only on first entry
-            boxes_recalculate_positions(pScreenState->boxes, BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_PLAYING_NUM_ROWS, VIEW_PLAYING_NUM_COLS, VIEW_PLAYING_GAP);
+            boxes_recalculate_positions(pScreenState->boxes, NUM_BOXES_PLAYING, BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_PLAYING_NUM_ROWS, VIEW_PLAYING_NUM_COLS, VIEW_PLAYING_GAP);
         }
         else if (oldPhase == Phase_BoxReveal)
         {
@@ -506,7 +520,7 @@ static void screen_playing_change_phase(ScreenPlayingState *pScreenState, Playin
         // Calculate banker offer (Needs implementation)
         pScreenState->bankerOffer = calculate_banker_offer(pScreenState);
         // Initialize the delay counter for the prompt (60 frames = ~1 second)
-        pScreenState->bankerOfferDelay = 120;      // ~2 seconds delay
+        pScreenState->bankerOfferDelay = BANKER_OFFER_DELAY_FRAMES;
         pScreenState->noDealConfirmNeeded = false; // Reset confirmation flag
         break;
     case Phase_DealAccepted:

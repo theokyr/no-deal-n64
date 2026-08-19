@@ -13,7 +13,10 @@
 #define NUM_BOXES_PLAYING 25
 #define MIN_PRIZE 1
 #define MAX_PRIZE 1000000
-#define NUM_TRASH_BOXES 5
+// NUM_PRIZES + NUM_TRASH_BOXES must equal NUM_BOXES, otherwise the tail of the
+// prize table is never dealt. Enforced by a static assert in box.c.
+#define NUM_PRIZES 22
+#define NUM_TRASH_BOXES 4
 #define NUM_TRASH_NAMES 50
 
 // Constants for box dimensions - use values from sprites or define here
@@ -30,7 +33,8 @@ typedef struct Box
     const char *prizeDisplayName;
 } Box;
 
+void boxes_seed_random(void);
 Box *boxes_generate(int boxWidth, int boxHeight, int numRows, int numCols, int gap);
-void boxes_recalculate_positions(Box *boxes, int boxWidth, int boxHeight, int numRows, int numCols, int gap);
+void boxes_recalculate_positions(Box *boxes, int numBoxes, int boxWidth, int boxHeight, int numRows, int numCols, int gap);
 void format_prize_display_name(char *buffer, int size, int prize_value);
 #endif

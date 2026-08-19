@@ -8,12 +8,20 @@ const char *trashNames[NUM_TRASH_NAMES] = {
     "Blueberry", "Blackberry", "Cherry", "Melon", "Watermelon", "Lime", "Lemon", "Grapefruit", "Cantaloupe",
     "Honeydew", "Pear", "Pineapple", "Apricot", "Fig", "Plum", "Kiwi", "Papaya", "Mango"};
 
-const int prizes[] = {1, 5, 10, 50, 100, 200, 500, 750, 1000, 5000, 10000,
-                      25000, 50000, 75000, 100000, 200000, 300000, 400000,
-                      500000, 750000, 1000000, 1337};
+const int prizes[NUM_PRIZES] = {1, 5, 10, 50, 100, 200, 500, 750, 1000, 5000, 10000,
+                                25000, 50000, 75000, 100000, 200000, 300000, 400000,
+                                500000, 750000, 1000000, 1337};
 
-// Define a static error string for strdup failures
-static const char *strdup_error_string = "ERR";
+// Every prize must land in a box, and every box must get something.
+_Static_assert(NUM_PRIZES + NUM_TRASH_BOXES == NUM_BOXES,
+               "prize table and trash count must together fill NUM_BOXES");
+
+// Seed the PRNG once, from the hardware counter. Without this rand() returns
+// the same sequence every boot and the boxes are dealt identically every game.
+void boxes_seed_random(void)
+{
+    srand(TICKS_READ());
+}
 
 void format_prize_display_name(char *buffer, int size, int prize_value)
 {
@@ -65,12 +73,28 @@ void boxes_assign_prizes(Box *boxes)
         if (i < NUM_TRASH_BOXES)
         {
             boxes[i].prizeValue = 0;
-            // Simply point to the static string without strdup
-            boxes[i].prizeDisplayName = trashNames[i % NUM_TRASH_NAMES];
+            // Pick a random trash name, avoiding duplicates within one game.
+            // These are static strings, so they are never freed.
+            int nameIndex;
+            bool alreadyUsed;
+            do
+            {
+                nameIndex = rand() % NUM_TRASH_NAMES;
+                alreadyUsed = false;
+                for (int j = 0; j < i; ++j)
+                {
+                    if (boxes[j].prizeDisplayName == trashNames[nameIndex])
+                    {
+                        alreadyUsed = true;
+                        break;
+                    }
+                }
+            } while (alreadyUsed);
+            boxes[i].prizeDisplayName = trashNames[nameIndex];
         }
         else
         {
-            boxes[i].prizeValue = prizes[prizesIndex % (sizeof(prizes)/sizeof(prizes[0]))];
+            boxes[i].prizeValue = prizes[prizesIndex % NUM_PRIZES];
             // Format prize with proper commas and dollar sign
             format_prize_display_name(valueBuffer, sizeof(valueBuffer), boxes[i].prizeValue);
             boxes[i].prizeDisplayName = strdup(valueBuffer);
@@ -109,8 +133,10 @@ Box *boxes_generate(int boxWidth, int boxHeight, int numRows, int numCols, int g
     return boxes;
 }
 
-void boxes_recalculate_positions(Box *boxes, int boxWidth, int boxHeight, int numRows, int numCols, int gap)
+void boxes_recalculate_positions(Box *boxes, int numBoxes, int boxWidth, int boxHeight, int numRows, int numCols, int gap)
 {
+    if (!boxes || numBoxes <= 0) return;
+
     // Calculate the total screen width and height
     int totalWidth = numCols * (boxWidth + gap) - gap;
     int totalHeight = numRows * (boxHeight + gap) - gap;
@@ -119,12 +145,13 @@ void boxes_recalculate_positions(Box *boxes, int boxWidth, int boxHeight, int nu
     int leftOffset = (SCREEN_WIDTH - totalWidth) / 2;
     int topOffset = (SCREEN_HEIGHT - totalHeight) / 2;
 
-    // Assign positions
+    // Assign positions. The grid can have more cells than there are boxes (the
+    // 4x7 selection grid has 28 cells for 26 boxes), so the loop is bounded by
+    // numBoxes too: writing one entry per cell overruns the array.
     int currentBox = 0;
-    for (int row = 0; row < numRows; row++)
+    for (int row = 0; row < numRows && currentBox < numBoxes; row++)
     {
-
-        for (int col = 0; col < numCols; col++)
+        for (int col = 0; col < numCols && currentBox < numBoxes; col++)
         {
             boxes[currentBox].posX = leftOffset + col * (boxWidth + gap);
             boxes[currentBox].posY = topOffset + row * (boxHeight + gap);
