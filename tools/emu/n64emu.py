@@ -239,9 +239,16 @@ class Ares:
         self.window: str | None = None
         self.presses: list[subprocess.Popen] = []
         self.log = run_dir / "ares.log"
+        self.audio = bool(getattr(args, "audio", False))
 
     def settings(self, engine: str) -> dict[str, str]:
         home = self.run_dir / "home"
+        if self.audio:
+            # ares follows HOME, which this harness already redirects, so a
+            # null default device here cannot escape into the real mixer.
+            home.mkdir(parents=True, exist_ok=True)
+            (home / ".asoundrc").write_text(
+                "pcm.!default { type null }\nctl.!default { type null }\n")
         shots = self.run_dir / "ares-screenshots"
         for path in (home, shots):
             path.mkdir(parents=True, exist_ok=True)
@@ -249,8 +256,16 @@ class Ares:
             # ares fills a *missing* key with a zero/empty default rather than
             # its normal one, and an empty Input/Driver means no input devices
             # exist at all -- so every key that matters is named here, not left
-            # out. Never open an audio device: this runs beside somebody's work.
-            "Audio/Driver": "None",
+            # out.
+            #
+            # Audio is off by default because this runs beside somebody's work.
+            # But "off" is not the same as "silent": with no driver nothing
+            # drains the AI, so the ROM's mixer finds no free buffer, does no
+            # work, and a frame-time measurement taken that way understates what
+            # audio really costs. --audio opens a real ALSA device pointed at a
+            # null sink, which drains at the correct rate and still makes no
+            # sound. Measure with it; leave it off for screenshots.
+            "Audio/Driver": "ALSA" if self.audio else "None",
             "Audio/Frequency": "48000",
             "Audio/Latency": "20",
             "Input/Driver": "SDL",
@@ -638,6 +653,10 @@ def main() -> int:
                         help="check the host can do all this, then exit")
     parser.add_argument("--json", action="store_true",
                         help="print result.json to stdout")
+    parser.add_argument("--audio", action="store_true",
+                        help="open a real (but null-sinked) audio device, so the "
+                             "AI actually drains and frame timings include the "
+                             "true cost of the mixer")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
 

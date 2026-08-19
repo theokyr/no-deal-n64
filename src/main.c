@@ -52,10 +52,16 @@ int main(void)
     {
         surface_t *disp = NULL;
 
-        /* Wait for a video frame and grab a render buffer */
+        /* Wait for a video frame and grab a render buffer.
+
+           The mixer is pumped inside the spin rather than only around it. This
+           loop is dead time -- it can be most of a frame when the game is
+           comfortably ahead of vsync -- and it is the one stretch where nothing
+           was feeding the audio hardware. Everything else in the frame is
+           bounded work; this is the part whose length nobody controls. */
         while (!(disp = display_get()))
         {
-            // This ensures we only proceed when we have a valid display context
+            sound_pump();
         }
 
         /* Attach with a depth buffer: the 3D scene needs one, and the screen
