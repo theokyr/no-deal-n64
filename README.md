@@ -13,33 +13,65 @@ A "Deal or No Deal" style game for the Nintendo 64, built using libdragon with t
 *   Receive offers from the Banker based on the remaining values.
 *   Decide: Deal or No Deal?
 
-## Installation
+## Building
 
-1.  **Install LibDragon Toolchain:**
-    Follow [the official Libdragon CLI installation guide for your operating system](https://github.com/DragonMinded/libdragon#getting-started-how-to-build-a-rom).
+### 1. Install the libdragon toolchain (preview branch)
 
-2.  Clone the Repository
-3.  **Navigate into the Directory:**
-    ```bash
-    cd no-deal-v2
-    ```
+This project needs the `mips64-elf` toolchain plus libdragon's `preview` branch
+installed into a common prefix (`$N64_INST`).
 
-4.  **Initialize LibDragon Project:**
-    ```bash
-    libdragon init
-    ```
+**Option A — the libdragon CLI (Docker):** follow
+[the official installation guide](https://github.com/DragonMinded/libdragon#getting-started-how-to-build-a-rom),
+then build with `libdragon make` instead of `make`.
 
-5.  **Build:**
-    (outputs a region-free ROM `no_deal.z64`).
-    ```bash
-    libdragon make
-    ```
+**Option B — a native install.** Grab the prebuilt toolchain from the official
+image and build libdragon on top of it:
+
+```bash
+# 1. Extract the mips64-elf toolchain into a prefix of your choice
+export N64_INST="$HOME/.local/n64_inst"
+mkdir -p "$N64_INST"
+docker run --rm -v "$N64_INST:/out" ghcr.io/dragonminded/libdragon:latest \
+    bash -c 'cp -a /n64_toolchain/. /out/'
+
+# 2. Build and install libdragon (preview) into the same prefix
+git clone --depth 1 -b preview https://github.com/DragonMinded/libdragon.git
+cd libdragon && ./build.sh
+```
+
+### 2. Build the ROM
+
+```bash
+make
+```
+
+That's it — no environment setup required. The Makefile discovers the toolchain
+automatically, checking `$N64_INST` first and then the usual prefixes
+(`~/.local/n64_inst`, `~/n64_inst`, `/opt/libdragon`, `/opt/n64_inst`,
+`/usr/local/n64_inst`, `/n64_toolchain`). If yours lives somewhere else, either
+export `N64_INST` or pass it inline:
+
+```bash
+make N64_INST=/path/to/n64_inst
+```
+
+The build converts everything in `assets/` into the ROM filesystem
+(PNGs to `.sprite` via `mksprite`, the TTF to `font.font64` via `mkfont`),
+packs it into a DFS image, and links the region-free ROM `no-deal.z64`.
+`make clean` removes all generated output.
 
 ## Running the Game
 
-After building, you will have a ROM file (e.g., `no_deal.z64`) in the project's root directory.
+After building, you will have a ROM file `no-deal.z64` in the project's root directory.
 
 *   **Emulator:** Load the ROM file into your preferred N64 emulator (e.g., Ares, Mupen64Plus, Simple64).
 *   **Flashcart:** Copy the ROM file to the SD card of your N64 flashcart (e.g., EverDrive64, 64drive) and load it on your console.
 
 Enjoy the game! 
+
+## Credits
+
+*   Built with [libdragon](https://github.com/DragonMinded/libdragon).
+*   Font: [Pacifico](https://github.com/googlefonts/Pacifico) by the Pacifico
+    Project Authors, licensed under the SIL Open Font License 1.1
+    (see `assets/Pacifico-OFL.txt`).
