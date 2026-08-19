@@ -277,6 +277,7 @@ bank:
 	while read -r line; do \
 		case "$$line" in ''|'#'*) continue;; esac; \
 		case "$$line" in RESAMPLE\ *) flags="$$flags --resample $${line#RESAMPLE }"; continue;; esac; \
+		case "$$line" in MAX_LAYERS\ *) flags="$$flags --max-layers $${line#MAX_LAYERS }"; continue;; esac; \
 		path="$(MUSIC_DIR)/$${line%%:*}"; \
 		suffix="$${line#*:}"; \
 		if [ "$$suffix" = "$$line" ]; then suffix=""; else suffix=":$$suffix"; fi; \

@@ -19,6 +19,14 @@
 # went from 1,379 to 965 microseconds a frame.
 RESAMPLE 22050
 
+# Keep one instrument per preset. The overdriven guitar ships as two stacked
+# layers, and SF64 starts every layer of a note as its own mixer voice -- so the
+# second one turned a thirteen-voice arrangement into a twenty-two-voice one and
+# left two channels for the whole sound-effects budget. Dropping it costs 488
+# bytes, because the layers share nearly all their samples, and was judged
+# indistinguishable in an A/B against the menu theme.
+MAX_LAYERS 1
+
 # The kit. Chaos Bank's is the fullest of the thirteen auditioned.
 banks/chaosbank-v1-9.sf2:drums
 
