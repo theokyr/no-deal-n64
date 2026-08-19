@@ -9,6 +9,41 @@
 State *state;
 bool debug = false;
 
+// The style palette, applied to every font so that "^02" means the same thing
+// whichever face is drawing it. Styles are per-font in rdpq -- registering them
+// on one font does not register them on another, which is why this loops.
+static const color_t fontStyles[FONT_STYLE_COUNT] = {
+    [FONT_STYLE_WHITE] = {0xFF, 0xFF, 0xFF, 0xFF},
+    [FONT_STYLE_HIGHLIGHT] = {0xFF, 0xD4, 0x3A, 0xFF},
+    [FONT_STYLE_DIM] = {0x78, 0x7E, 0x92, 0xFF},
+    [FONT_STYLE_MONEY] = {0x7C, 0xE8, 0x8C, 0xFF},
+};
+
+static void game_register_font(int id, const char *path)
+{
+    rdpq_font_t *font = rdpq_font_load(path);
+    if (!font)
+    {
+        // Not fatal: text drawn with an unregistered id is dropped rather than
+        // crashing, so a missing font costs the words and not the run.
+        debugf("game: failed to load font %s\n", path);
+        return;
+    }
+
+    for (int style = 0; style < FONT_STYLE_COUNT; ++style)
+    {
+        rdpq_font_style(font, style, &(rdpq_fontstyle_t){.color = fontStyles[style]});
+    }
+    rdpq_text_register_font(id, font);
+}
+
+static void game_load_fonts(void)
+{
+    game_register_font(FONT_ID_DISPLAY, "rom://display.font64");
+    game_register_font(FONT_ID_UI, "rom://ui.font64");
+    game_register_font(FONT_ID_SMALL, "rom://small.font64");
+}
+
 void game_init()
 {
     display_init(RESOLUTION_320x240, DEPTH_16_BPP, SCENE_FB_COUNT, GAMMA_NONE, ANTIALIAS_RESAMPLE);
@@ -20,18 +55,7 @@ void game_init()
     controller_init();
     timer_init();
 
-    // Load and register font
-    rdpq_font_t *fnt = rdpq_font_load("rom://font.font64");
-    if (!fnt) {
-         debugf("ERROR: Failed to load font rom://font.font64\n");
-         // Handle error appropriately, maybe fallback or stop
-    } else {
-        // Ignore RGBA32 linter error - VS Code is incorrectly setup. Set a default style (white text for style 0)
-        rdpq_font_style(fnt, 0, &(rdpq_fontstyle_t){ .color = RGBA32(0xFF, 0xFF, 0xFF, 0xFF) });
-        // Ignore RGBA32 linter error - VS Code is incorrectly setup. Add style 1 for highlighting if needed
-        rdpq_font_style(fnt, 1, &(rdpq_fontstyle_t){ .color = RGBA32(0xFF, 0xFF, 0x00, 0xFF) });
-        rdpq_text_register_font(FONT_ID_PACIFICO, fnt);
-    }
+    game_load_fonts();
 
     state = state_create();
 }

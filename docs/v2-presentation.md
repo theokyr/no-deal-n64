@@ -331,7 +331,7 @@ See `docs/authoring.md` for the artist-facing version of this.
 ```
 assets/
   *.png              2D UI sprites (existing)
-  Pacifico-*.ttf     font
+  *.ttf              fonts (Anton, Pixel Operator)
   models/
     <name>.blend     editable source        (committed)
     <name>.glb       build input            (committed, regenerate: make models)

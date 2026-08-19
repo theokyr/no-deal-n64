@@ -152,11 +152,18 @@ without it inherits whatever style ran last.
 money goes through `money_format` (`src/ui/money.c`), which doubles it. Prize
 strings printed any other way will eat characters.
 
-**`FONT_SIZE_H1` / `H2` / `BODY` / `DEBUG` are not sizes.** All four alias the
-same registered font id (`FONT_ID_PACIFICO`, id 1) — only one font is loaded, at
-one size. They are semantic markers for a future multi-font setup. Changing
-apparent text size today means changing `--size` in the Makefile's `mkfont` rule
-or registering a second font.
+**There are three fonts, and the `FONT_SIZE_*` aliases now really differ.**
+`FONT_ID_DISPLAY` is Anton at 28px with a 1px outline (headings, the logo),
+`FONT_ID_UI` is Pixel Operator Bold at 16px (everything the player reads), and
+`FONT_ID_SMALL` is Pixel Operator at 8px (the prize board's 26 rows). The two
+Pixel Operator faces are raster fonts and are converted `--monochrome` at the
+size they were drawn for; converting them at any other size, or with
+antialiasing, produces grey mush. `src/fonts.h` is the whole map.
+
+**Styles are per font, not global.** `rdpq_font_style` registers a style on one
+font; `game_register_font` therefore applies the same four-colour palette
+(`FONT_STYLE_WHITE` / `_HIGHLIGHT` / `_DIM` / `_MONEY`) to each face, so that
+`^02` means the same thing whichever id is drawing it.
 
 **Never pass a user string as the format argument.** Use
 `rdpq_text_printf(..., "^00%s", str)`, never `"^00" str`.
@@ -256,8 +263,9 @@ Read `docs/authoring.md` before changing any 3D asset; it is the artist-facing
 half of the 3D section above.
 
 The ROM filesystem is generated from `assets/` by the Makefile — PNGs become
-`.sprite` via `mksprite`, `Pacifico-Regular.ttf` becomes `font.font64` via
-`mkfont` (note the rename; the code loads `rom://font.font64`). Drop a new PNG
+`.sprite` via `mksprite`, and the three TTFs become `display.font64`,
+`ui.font64` and `small.font64` via `mkfont` (note the renames; `mkfont` names
+its output after its input, so each rule moves it). Drop a new PNG
 in `assets/` and it is packed automatically; no Makefile edit needed. Load with
 `sprite_load("rom://name.sprite")` and free with `sprite_free`.
 
@@ -272,8 +280,9 @@ Tiny3D loads and caches it.
 stale `assets/*.sprite` files predate the pipeline and are ignored — sprites are
 always regenerated from the PNGs.
 
-The bundled Pacifico font is SIL OFL 1.1; keep `assets/Pacifico-OFL.txt`
-alongside it and preserve the README credit if you touch the font.
+The bundled fonts are Anton (SIL OFL 1.1) and Pixel Operator (CC0); keep
+`assets/Anton-OFL.txt` and `assets/PixelOperator-CC0.txt` alongside them and
+preserve the README credits if you touch the fonts.
 
 ## Known hazards
 

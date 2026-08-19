@@ -80,7 +80,7 @@ FS_SPRITES := $(patsubst $(ASSETS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(ASS
 # would pick RGBA16 and not fit.
 FS_MODEL_TEXTURES := $(patsubst $(MODELS_DIR)/%.png,$(FS_DIR)/%.sprite,$(wildcard $(MODELS_DIR)/*.png))
 FS_MODELS := $(patsubst $(MODELS_DIR)/%.glb,$(FS_DIR)/%.t3dm,$(wildcard $(MODELS_DIR)/*.glb))
-FS_FONTS := $(FS_DIR)/font.font64
+FS_FONTS := $(FS_DIR)/display.font64 $(FS_DIR)/ui.font64 $(FS_DIR)/small.font64
 FS_FILES := $(FS_SPRITES) $(FS_MODEL_TEXTURES) $(FS_MODELS) $(FS_FONTS)
 
 $(FS_DIR)/%.sprite: $(ASSETS_DIR)/%.png
@@ -113,11 +113,34 @@ $(FS_DIR)/%.t3dm: $(MODELS_DIR)/%.glb
 	$(T3D_GLTF_TO_3D) --asset-path=$(MODELS_DIR)/ "$<" $@
 	$(N64_BINDIR)/mkasset -c 2 -o $(FS_DIR) $@
 
-$(FS_DIR)/font.font64: $(ASSETS_DIR)/Pacifico-Regular.ttf
+# Three fonts, each converted at the size it was drawn for.
+#
+# The two Pixel Operator faces are raster fonts authored on a pixel grid, so
+# they are converted --monochrome at their native size (16 and 8): antialiasing
+# a font that has no curves only produces grey fringes, and at 8 pixels that is
+# the difference between a readable prize ladder and a smear. Anton is an
+# outline face used only for headings, where a 1px outline is what keeps it
+# legible against a lit 3D set.
+#
+# mkfont names its output after the input file, hence the renames -- the code
+# loads rom://display.font64 and friends.
+$(FS_DIR)/display.font64: $(ASSETS_DIR)/Anton-Regular.ttf
 	@mkdir -p $(dir $@)
 	@echo "    [FONT] $@"
-	$(N64_MKFONT) --size 16 -o $(FS_DIR) "$<"
-	@mv $(FS_DIR)/Pacifico-Regular.font64 $@
+	$(N64_MKFONT) --size 28 --outline 1 --display 320x240 -o $(FS_DIR) "$<"
+	@mv $(FS_DIR)/Anton-Regular.font64 $@
+
+$(FS_DIR)/ui.font64: $(ASSETS_DIR)/PixelOperator-Bold.ttf
+	@mkdir -p $(dir $@)
+	@echo "    [FONT] $@"
+	$(N64_MKFONT) --size 16 --monochrome -o $(FS_DIR) "$<"
+	@mv $(FS_DIR)/PixelOperator-Bold.font64 $@
+
+$(FS_DIR)/small.font64: $(ASSETS_DIR)/PixelOperator8.ttf
+	@mkdir -p $(dir $@)
+	@echo "    [FONT] $@"
+	$(N64_MKFONT) --size 8 --monochrome -o $(FS_DIR) "$<"
+	@mv $(FS_DIR)/PixelOperator8.font64 $@
 
 # ROM settings
 $(TARGET).z64: N64_ROM_TITLE="No Deal"
@@ -214,6 +237,13 @@ clean:
 	rm -rf $(BUILD_DIR)/* $(FS_DIR) *.z64 *.elf filesystem.dat
 .PHONY: clean
 
-# Include dependency files if they exist
--include $(wildcard $(BUILD_DIR)/*.d)
+# Include dependency files if they exist.
+#
+# These have to be found recursively. Objects mirror the source tree, so
+# src/screens/screen_menu.c produces build/screens/screen_menu.d -- and a
+# non-recursive $(BUILD_DIR)/*.d silently misses every source in a
+# subdirectory, which means editing a shared header rebuilds src/game.c and
+# nothing else. That failure is invisible: the build succeeds and the ROM runs
+# with stale objects compiled against the old header.
+-include $(shell find $(BUILD_DIR) -name "*.d" 2>/dev/null)
 

@@ -81,7 +81,8 @@ Run the test suite with `make test`. It builds the game rules with the host
 compiler and needs no N64 toolchain at all.
 
 The build converts everything in `assets/` into the ROM filesystem (PNGs to
-`.sprite` via `mksprite`, the TTF to `font.font64` via `mkfont`, and
+`.sprite` via `mksprite`, the three TTFs to `display`/`ui`/`small.font64` via
+`mkfont`, and
 `assets/models/*.glb` to `.t3dm` via Tiny3D's importer), packs it into a DFS
 image, and links the region-free ROM `no-deal.z64`. `make clean` removes all
 generated output.
@@ -127,6 +128,9 @@ Enjoy the game!
 ## Credits
 
 *   Built with [libdragon](https://github.com/DragonMinded/libdragon).
-*   Font: [Pacifico](https://github.com/googlefonts/Pacifico) by the Pacifico
-    Project Authors, licensed under the SIL Open Font License 1.1
-    (see `assets/Pacifico-OFL.txt`).
+*   Display font: [Anton](https://github.com/googlefonts/AntonFont) by the
+    Anton Project Authors, licensed under the SIL Open Font License 1.1
+    (see `assets/Anton-OFL.txt`).
+*   UI font: [Pixel Operator](https://notabug.org/HarvettFox96/ttf-pixeloperator)
+    by Jayvee Enaguas, released under CC0 1.0
+    (see `assets/PixelOperator-CC0.txt`).
