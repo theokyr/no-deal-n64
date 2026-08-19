@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "../perf.h"
+
 // Positions in this file are written in metres, the same units the .blend
 // files are authored in, and converted once on the way into a matrix. Writing
 // them in scene units instead would mean every coordinate in the set being a
@@ -408,27 +410,48 @@ static void studio_place_values(Studio *pStudio)
         return;
     }
 
-    for (int slot = 0; slot < STUDIO_VALUE_SLOTS; ++slot)
+    // Written in colour order rather than in board order.
+    //
+    // The callback that draws these has to say two things per entry: which
+    // amount it shows, and whether it is still in play. The first is a tile
+    // window and is different for all twenty-six. The second is one of three
+    // primitive colours -- struck off, cheap half, big half -- and setting it
+    // costs a pipeline sync, which drains the RDP of everything still in
+    // flight. Twenty-six drains for three distinct values is the whole saving:
+    // grouped, the colour changes only where the group does.
+    //
+    // Nothing about the board moves, because an entry's *position* still comes
+    // from its ladder slot; only the order the matrices are written in changes,
+    // and valueOrder is what tells the callback which entry each one is.
+    int drawn = 0;
+    for (int group = 0; group < 3; ++group)
     {
-        const int board = slot / STUDIO_VALUE_PER_BOARD;
-        const int row = slot % STUDIO_VALUE_PER_BOARD;
-        const float side = (board == 0) ? -1.0f : 1.0f;
-        const float yaw = DEGREES(-side * VALUE_BOARD_YAW);
+        for (int slot = 0; slot < STUDIO_VALUE_SLOTS; ++slot)
+        {
+            const int board = slot / STUDIO_VALUE_PER_BOARD;
+            const int belongs = pStudio->dressing.valueTaken[slot] ? 0 : (board + 1);
+            if (belongs != group) continue;
 
-        // The entry sits on the panel's face, so it is offset along the
-        // panel's own normal and then turned with it.
-        const float position[3] = {
-            side * VALUE_BOARD_X + VALUE_SLOT_LIFT * sinf(yaw),
-            VALUE_BOARD_Y + VALUE_SLOT_FIRST + row * VALUE_SLOT_PITCH,
-            VALUE_BOARD_Z + VALUE_SLOT_LIFT * cosf(yaw),
-        };
-        const float rotation[3] = {0.0f, -side * VALUE_BOARD_YAW, 0.0f};
+            const int row = slot % STUDIO_VALUE_PER_BOARD;
+            const float side = (board == 0) ? -1.0f : 1.0f;
+            const float yaw = DEGREES(-side * VALUE_BOARD_YAW);
 
-        set_instance(pStudio, StudioModel_ValueSlot, slot, position, rotation, 1.0f);
+            // The entry sits on the panel's face, so it is offset along the
+            // panel's own normal and then turned with it.
+            const float position[3] = {
+                side * VALUE_BOARD_X + VALUE_SLOT_LIFT * sinf(yaw),
+                VALUE_BOARD_Y + VALUE_SLOT_FIRST + row * VALUE_SLOT_PITCH,
+                VALUE_BOARD_Z + VALUE_SLOT_LIFT * cosf(yaw),
+            };
+            const float rotation[3] = {0.0f, -side * VALUE_BOARD_YAW, 0.0f};
+
+            set_instance(pStudio, StudioModel_ValueSlot, drawn, position, rotation, 1.0f);
+            pStudio->valueOrder[drawn] = (unsigned char)slot;
+            ++drawn;
+        }
     }
 
-    scene_instances_set_visible(&pStudio->placements[StudioModel_ValueSlot],
-                                STUDIO_VALUE_SLOTS);
+    scene_instances_set_visible(&pStudio->placements[StudioModel_ValueSlot], drawn);
 }
 
 // The case being opened, the prize coming out of it, the flash behind that,
@@ -962,12 +985,32 @@ static void studio_apply_camera(Studio *pStudio)
 
 // --- Update ---------------------------------------------------------------
 
+// Whether a model has any placement at all in the camera that is live. The
+// banker's corner contains no cases and the wide grid contains no banker, so a
+// pose recalculated for something off camera is thirty-one bone matrices
+// nobody will see. Placement already knows this -- it is the same mask -- but
+// placement runs at draw time and animation runs before it.
+static bool model_in_view(const Studio *pStudio, StudioModelId model)
+{
+    const uint32_t viewBit = 1u << pStudio->view;
+    for (int i = 0; i < PLACEMENT_COUNT; ++i)
+    {
+        if (placements[i].model == model && (placements[i].views & viewBit)) return true;
+    }
+    return false;
+}
+
 // The lid and the two characters, for whatever is happening this frame.
+//
+// This chooses the clips; advancing them is studio_update's job, because the
+// two thirty-one bone characters do not advance every frame. Choosing is free
+// and has to happen on the frame the beat changes; advancing is the expensive
+// half.
 //
 // The lid is scrubbed rather than played: it is exactly as far open as the
 // beat is far through, so a player who skips the reveal skips the lid with it
 // instead of catching it half open on the way back to the board.
-static void studio_update_reveal(Studio *pStudio)
+static bool studio_update_reveal(Studio *pStudio)
 {
     const StudioDressing *dressing = &pStudio->dressing;
     const bool revealing = dressing->revealCase >= 0 &&
@@ -991,7 +1034,6 @@ static void studio_update_reveal(Studio *pStudio)
     scene_anim_play(&pStudio->models[StudioModel_ShowModel],
                     &pStudio->showModelIdle,
                     revealing ? "Reveal" : "Idle", !revealing);
-    scene_anim_update(&pStudio->showModelIdle, SCENE_FRAME_SECONDS);
 
     const char *hostAction = "Idle";
     switch (dressing->hostPose)
@@ -1005,7 +1047,23 @@ static void studio_update_reveal(Studio *pStudio)
     // the other two are cycles.
     scene_anim_play(&pStudio->models[StudioModel_Host], &pStudio->hostIdle,
                     hostAction, dressing->hostPose != StudioHostPose_Present);
+
+    return revealing;
 }
+
+// The two characters are thirty-one bones each, and a pose is thirty-one
+// matrices built and multiplied and converted to fixed point. Measured on the
+// wide grid, animation was 2.7 ms of a 17.6 ms frame -- the second largest
+// thing in the game after the characters' own geometry -- for two idle loops
+// that breathe.
+//
+// So they take turns: one of them is advanced each frame, by two frames' worth
+// of time, which is thirty updates a second each. That is above the rate the
+// motion was authored to read at and well above the rate a fifty-pixel-tall
+// assistant leaning on a value board can express. Everything else in the set
+// that moves is a two-bone rig and stays at full rate, including the case lid,
+// because the lid is a beat rather than a background.
+#define STUDIO_HEAVY_POSE_PERIOD 2
 
 void studio_update(Studio *pStudio)
 {
@@ -1017,25 +1075,44 @@ void studio_update(Studio *pStudio)
     if (pStudio->cutFrame < STUDIO_CUT_FRAMES) ++pStudio->cutFrame;
     ++pStudio->viewFrames;
 
-    scene_anim_update(&pStudio->hostIdle, SCENE_FRAME_SECONDS);
-    scene_anim_update(&pStudio->bankerIdle, SCENE_FRAME_SECONDS);
-
-    // The handset only bobs while the banker is on the line. Left running it
-    // reads as a fault in the set rather than as a phone.
-    if (pStudio->dressing.phoneRinging)
+    if (perf_part_enabled(PerfPart_Anim))
     {
-        scene_anim_update(&pStudio->phoneRing, SCENE_FRAME_SECONDS);
+        pStudio->animPhase = (pStudio->animPhase + 1) % STUDIO_HEAVY_POSE_PERIOD;
+        const float heavyDelta = SCENE_FRAME_SECONDS * STUDIO_HEAVY_POSE_PERIOD;
+
+        // Clips are chosen every frame; only the clocks and the poses are
+        // rationed. The reveal returns whether a case is opening, which is the
+        // one thing that makes the assistant worth drawing outside the grid.
+        const bool revealing = studio_update_reveal(pStudio);
+
+        if (pStudio->animPhase == 0 && model_in_view(pStudio, StudioModel_Host))
+        {
+            scene_anim_update(&pStudio->hostIdle, heavyDelta);
+            scene_model_pose_update(&pStudio->models[StudioModel_Host]);
+        }
+        if (pStudio->animPhase == 1 &&
+            (revealing || model_in_view(pStudio, StudioModel_ShowModel)))
+        {
+            scene_anim_update(&pStudio->showModelIdle, heavyDelta);
+            scene_model_pose_update(&pStudio->models[StudioModel_ShowModel]);
+        }
+
+        // The handset only bobs while the banker is on the line. Left running
+        // it reads as a fault in the set rather than as a phone.
+        if (pStudio->dressing.phoneRinging)
+        {
+            scene_anim_update(&pStudio->phoneRing, SCENE_FRAME_SECONDS);
+            scene_model_pose_update(&pStudio->models[StudioModel_Phone]);
+        }
+
+        if (model_in_view(pStudio, StudioModel_Banker))
+        {
+            scene_anim_update(&pStudio->bankerIdle, SCENE_FRAME_SECONDS);
+            scene_model_pose_update(&pStudio->models[StudioModel_Banker]);
+        }
+
+        if (revealing) scene_model_pose_update(&pStudio->models[StudioModel_CaseReveal]);
     }
-
-    studio_update_reveal(pStudio);
-
-    // One pose recalculation per rigged model, after every animation that
-    // touches it has run.
-    scene_model_pose_update(&pStudio->models[StudioModel_Host]);
-    scene_model_pose_update(&pStudio->models[StudioModel_ShowModel]);
-    scene_model_pose_update(&pStudio->models[StudioModel_Phone]);
-    scene_model_pose_update(&pStudio->models[StudioModel_Banker]);
-    scene_model_pose_update(&pStudio->models[StudioModel_CaseReveal]);
 
     // The camera is placed here rather than at draw time because t3d advances
     // its buffered viewport slot inside t3d_viewport_attach: a camera set after
@@ -1068,20 +1145,39 @@ static void select_button_label(void *userData, int index)
 // amount this entry shows, and whether it is still in play.
 static void select_value_slot(void *userData, int index)
 {
-    const Studio *pStudio = (const Studio *)userData;
+    Studio *pStudio = (Studio *)userData;
     const StudioDressing *dressing = &pStudio->dressing;
+    const int slot = pStudio->valueOrder[index];
 
-    scene_value_window(dressing->valueCell[index]);
+    scene_value_window(dressing->valueCell[slot]);
 
-    color_t color = dressing->valueTaken[index]
-                        ? valueColorTaken
-                        : ((index < STUDIO_VALUE_PER_BOARD) ? valueColorLow : valueColorHigh);
-    scene_prim_color(color);
+    const color_t color = dressing->valueTaken[slot]
+                              ? valueColorTaken
+                              : ((slot < STUDIO_VALUE_PER_BOARD) ? valueColorLow : valueColorHigh);
+
+    // Only where it actually changes. The matrices were written in colour order
+    // by studio_place_values for exactly this: a primitive colour costs a
+    // pipeline sync, and three of those a frame is not twenty-six.
+    if (index == 0 || color_to_packed32(color) != color_to_packed32(pStudio->lastValueColor))
+    {
+        pStudio->lastValueColor = color;
+        scene_prim_color(color);
+    }
 }
 
 static void draw_model(Studio *pStudio, StudioModelId model)
 {
     scene_model_draw_all(&pStudio->models[model], &pStudio->placements[model]);
+}
+
+// The same, but skipped when the profiler has that part of the set switched
+// off. Every upload costs a console reset, so the only practical way to ask
+// "what do the twenty-six cases cost" on hardware is to ask the running ROM.
+// See src/perf.h.
+static void draw_part(Studio *pStudio, StudioModelId model, PerfPart part)
+{
+    if (!perf_part_enabled(part)) return;
+    draw_model(pStudio, model);
 }
 
 void studio_draw(Studio *pStudio)
@@ -1094,41 +1190,59 @@ void studio_draw(Studio *pStudio)
     // load-bearing -- everything is depth-tested and nothing is blended -- but
     // it keeps material changes grouped. A model with nothing visible in this
     // view costs one early return inside scene_model_draw_all.
-    draw_model(pStudio, StudioModel_Studio);
-    draw_model(pStudio, StudioModel_ValueBoard);
-    scene_model_draw_all_custom(&pStudio->models[StudioModel_ValueSlot],
-                                &pStudio->placements[StudioModel_ValueSlot],
-                                select_value_slot, pStudio);
-    draw_model(pStudio, StudioModel_BankerOffice);
+    draw_part(pStudio, StudioModel_Studio, PerfPart_Set);
+    draw_part(pStudio, StudioModel_ValueBoard, PerfPart_Boards);
+    if (perf_part_enabled(PerfPart_Values))
+    {
+        scene_model_draw_all_custom(&pStudio->models[StudioModel_ValueSlot],
+                                    &pStudio->placements[StudioModel_ValueSlot],
+                                    select_value_slot, pStudio);
+    }
+    draw_part(pStudio, StudioModel_BankerOffice, PerfPart_People);
 
-    draw_model(pStudio, StudioModel_CaseClosed);
-    draw_model(pStudio, StudioModel_CaseReveal);
-    scene_model_draw_all_custom(&pStudio->models[StudioModel_CaseNumber],
-                                &pStudio->placements[StudioModel_CaseNumber],
-                                select_case_number, pStudio);
+    draw_part(pStudio, StudioModel_CaseClosed, PerfPart_Cases);
+    draw_part(pStudio, StudioModel_CaseReveal, PerfPart_Reveal);
+    if (perf_part_enabled(PerfPart_Numbers))
+    {
+        scene_model_draw_all_custom(&pStudio->models[StudioModel_CaseNumber],
+                                    &pStudio->placements[StudioModel_CaseNumber],
+                                    select_case_number, pStudio);
+    }
 
-    draw_model(pStudio, StudioModel_Table);
-    draw_model(pStudio, StudioModel_CaseOpen);
-    draw_model(pStudio, StudioModel_Phone);
-    scene_model_draw_all_custom(&pStudio->models[StudioModel_Button],
-                                &pStudio->placements[StudioModel_Button],
-                                select_button_label, NULL);
+    draw_part(pStudio, StudioModel_Table, PerfPart_Props);
+    draw_part(pStudio, StudioModel_CaseOpen, PerfPart_Props);
+    draw_part(pStudio, StudioModel_Phone, PerfPart_Props);
+    if (perf_part_enabled(PerfPart_Props))
+    {
+        scene_model_draw_all_custom(&pStudio->models[StudioModel_Button],
+                                    &pStudio->placements[StudioModel_Button],
+                                    select_button_label, NULL);
+    }
 
-    draw_model(pStudio, StudioModel_CashSmall);
-    draw_model(pStudio, StudioModel_CashMedium);
-    draw_model(pStudio, StudioModel_CashLarge);
-    draw_model(pStudio, StudioModel_TrashSpoon);
-    draw_model(pStudio, StudioModel_TrashPencil);
-    draw_model(pStudio, StudioModel_TrashDuck);
-    draw_model(pStudio, StudioModel_TrashApple);
-    draw_model(pStudio, StudioModel_TrashBanana);
+    // The cash stacks and the joke items are dressing on the menu table and
+    // the prize coming out of a case during a reveal, so they answer to both
+    // switches -- the reveal one is the interesting half, because it is the
+    // only part of the set that is on screen for a second at a time.
+    const bool prizes = perf_part_enabled(PerfPart_Props) &&
+                        perf_part_enabled(PerfPart_Reveal);
+    if (prizes)
+    {
+        draw_model(pStudio, StudioModel_CashSmall);
+        draw_model(pStudio, StudioModel_CashMedium);
+        draw_model(pStudio, StudioModel_CashLarge);
+        draw_model(pStudio, StudioModel_TrashSpoon);
+        draw_model(pStudio, StudioModel_TrashPencil);
+        draw_model(pStudio, StudioModel_TrashDuck);
+        draw_model(pStudio, StudioModel_TrashApple);
+        draw_model(pStudio, StudioModel_TrashBanana);
+    }
 
-    draw_model(pStudio, StudioModel_Host);
-    draw_model(pStudio, StudioModel_ShowModel);
-    draw_model(pStudio, StudioModel_Banker);
+    draw_part(pStudio, StudioModel_Host, PerfPart_People);
+    draw_part(pStudio, StudioModel_ShowModel, PerfPart_People);
+    draw_part(pStudio, StudioModel_Banker, PerfPart_People);
 
     // Last, because it is the only cutout that overlaps other geometry: with
     // no depth sorting on the RDP, drawing it after everything it stands in
     // front of is what keeps its transparent corners transparent.
-    draw_model(pStudio, StudioModel_PopBurst);
+    draw_part(pStudio, StudioModel_PopBurst, PerfPart_Reveal);
 }

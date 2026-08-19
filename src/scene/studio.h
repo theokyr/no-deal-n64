@@ -206,6 +206,19 @@ typedef struct
     // no way to tell what to put on it.
     int caseNumber[STUDIO_CASE_SLOTS];
 
+    // Which ladder entry each drawn value matrix belongs to. Same idea as
+    // caseNumber and for a different reason: the entries are written in the
+    // order their *colour* changes rather than in board order, so that the
+    // twenty-six primitive-colour changes the callback used to make are three.
+    // Each of those carried a pipeline sync, which drains the RDP.
+    unsigned char valueOrder[STUDIO_VALUE_SLOTS];
+    color_t lastValueColor;
+
+    // Which of the two heavy skeletons is recalculated this frame. Both are
+    // thirty-one bones of matrix arithmetic and neither is doing anything a
+    // person can see at sixty updates a second, so they take turns.
+    int animPhase;
+
     // Advances every frame; drives every camera's idle drift.
     float orbit;
 

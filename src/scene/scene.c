@@ -3,6 +3,8 @@
 #include <malloc.h>
 #include <string.h>
 
+#include "../perf.h"
+
 static T3DViewport viewport;
 static int frameIndex = 0;
 static bool initialised = false;
@@ -55,6 +57,16 @@ void scene_frame_begin(color_t clearColor)
     frameIndex = (frameIndex + 1) % SCENE_FB_COUNT;
 
     t3d_frame_start();
+
+    // t3d_frame_start asks the RDP for coverage antialiasing (AA_STANDARD).
+    // Half of what that buys is thrown away here: antialiasing on *external*
+    // edges is only prepared by the RDP and has to be finished by the VI, and
+    // display_init asks for FILTERS_RESAMPLE, which does not do it. So the
+    // silhouettes are paid for and not delivered; only internal edges show a
+    // difference. Whether that is worth its fill rate is a measurement, and
+    // this is the switch the profiler measures it with.
+    if (!perf_part_enabled(PerfPart_Aa)) rdpq_mode_antialias(AA_NONE);
+
     t3d_viewport_attach(&viewport);
 
     t3d_screen_clear_color(clearColor);
@@ -244,6 +256,15 @@ void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instan
     // expensive thing on screen.
     T3DModelState state = t3d_model_state_create();
     T3DModelIter iter = t3d_model_iter_create(model->model, T3D_CHUNK_TYPE_OBJECT);
+
+    // One stack slot for the whole batch, reused. Every copy sits at the same
+    // level of the matrix stack -- they are siblings, not a hierarchy -- so a
+    // push and a pop per copy is a stack operation each way that changes
+    // nothing. t3d says as much in its own header: push_pos once, then set,
+    // then pop once, is "the most efficient way to set multiple matrices at the
+    // same level". Across the grid, its numbers and the value ladder that is
+    // seventy-eight push/pop pairs a frame replaced by three.
+    t3d_matrix_push_pos(1);
     while (t3d_model_iter_next(&iter))
     {
         t3d_model_draw_material(iter.object->material, &state);
@@ -251,11 +272,11 @@ void scene_model_draw_all_custom(SceneModel *model, const SceneInstances *instan
         for (int i = 0; i < instances->visibleCount; ++i)
         {
             if (callback) callback(userData, i);
-            t3d_matrix_push(instance_matrix(instances, i));
+            t3d_matrix_set(instance_matrix(instances, i), true);
             t3d_model_draw_object(iter.object, bones);
-            t3d_matrix_pop(1);
         }
     }
+    t3d_matrix_pop(1);
 }
 
 void scene_model_draw_all(SceneModel *model, const SceneInstances *instances)
