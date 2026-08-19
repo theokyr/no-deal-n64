@@ -181,11 +181,37 @@ order. Three things that will otherwise cost you an afternoon:
   because Tiny3D's importer hard-errors on materials without Fast64 custom
   properties. Textures ship separately as `.sprite` and are bound in
   `scene_model_draw`.
-- **Scale matters.** Positions are `int16` scaled by 64: the scene must fit in
-  ±512 Blender units, resolving to 1/64 of a unit. Author at roughly metres. The
-  export script checks this and refuses to write an out-of-range model.
+- **A material-less model must set the RSP draw flags itself.** This one cost an
+  afternoon and produced a silent, total rendering failure. `--ignore-materials`
+  writes a zeroed material, and `t3d_model_draw_material()` skips its whole body
+  when `colorCombiner == 0` — including the `t3d_state_set_drawflags()` call that
+  tells the RSP which vertex attributes to emit. Without it the RSP hands the RDP
+  triangles in a format the current RDP mode does not expect, and **the RDP
+  wedges: no assertion, no crash dump, nothing drawn for the rest of the run**,
+  and the screen shows uninitialised framebuffer noise. `scene_model_draw` sets
+  the flags explicitly; keep it that way for any new draw path.
+- **World units are not Blender units.** `gltf_to_t3d` stores positions as
+  `int16` equal to Blender units × `--base-scale` (64), and t3d uses those
+  integers directly as world units. A character exported 1.8 Blender units tall
+  is **115 units tall in the scene**, so cameras belong tens or hundreds of units
+  away — `SCENE_UNITS_PER_BLENDER_UNIT` in `scene.h` records the factor. The
+  ±512 Blender-unit limit still applies at authoring time and the export script
+  enforces it.
+- **Keep the near plane well clear of the geometry.** A near plane near zero
+  makes t3d emit triangles whose screen coordinates overflow, which is another
+  way to wedge the RDP silently. `SCENE_NEAR_PLANE` is 20 units.
+- **UVs are lost with `--ignore-materials`.** The converter bakes texture
+  coordinates as `uv * texSize * 32`, and an ignored material has no texture
+  size, so every UV collapses to zero and the model samples a single texel — it
+  renders as one flat colour. Fixing this needs Fast64-compatible material data
+  in the glTF, not a C-side change. Tracked in `docs/v2-presentation.md`.
 - **There is no instancing.** 26 briefcases means one recorded display list and
   26 matrices, not 26 models.
+- **rdpq cannot see t3d's triangles.** t3d feeds the RDP from the RSP, so rdpq's
+  state tracker does not know the RDP is busy and will not insert its usual
+  syncs. `scene_begin_2d()` issues `rdpq_sync_pipe()`/`rdpq_sync_tile()` before
+  touching RDP state for the 2D pass; jam projects that skip this report crashes
+  on real hardware.
 
 Also note `bpy` collections return a **fresh Python wrapper on every access**, so
 `node is saved_node` is `False` for the same node. The Blender scripts compare by

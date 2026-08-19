@@ -254,3 +254,51 @@ docs/
 4. Is a shared humanoid mesh with three textures convincing enough for host,
    models and banker, or does the host need his own silhouette?
 5. Author poses on the existing 31-joint rig, or hand-author low-poly poses?
+
+## 11. What running it actually showed (2026-08-19)
+
+M1 is verified: the host renders in 3D on the left of the menu with the 2D menu
+drawn over it, on ares' recompiler, at 320x240. Getting there found three things
+that change how the rest of the milestones should be built.
+
+**A material-less model must set the RSP draw flags itself.** `--ignore-materials`
+writes a zeroed material and `t3d_model_draw_material()` skips its whole body when
+`colorCombiner == 0`, including `t3d_state_set_drawflags()`. Without it the RDP
+wedges silently — no assertion, no crash dump, nothing drawn for the rest of the
+run, and the screen shows uninitialised framebuffer noise. Every future draw path
+(cases, studio, prizes) inherits this requirement.
+
+**World units are Blender units x 64.** t3d uses the `int16` vertex values
+directly, so the 1.8-unit host export is 115 units tall in the scene. Every
+camera in section 5 needs its distances expressed in those units, and the near
+plane must stay well clear of the geometry (a near plane near zero is another
+silent RDP wedge). `SCENE_NEAR_PLANE` is 20.
+
+**`--ignore-materials` costs the UVs, and this is now the open art-pipeline
+decision.** The converter bakes texture coordinates as `uv * texSize * 32`, and an
+ignored material carries no texture size, so every UV collapses to zero: the host
+currently renders as one flat colour sampled from a single texel. Nothing on the C
+side can recover this. The options, in increasing order of work:
+
+1. **Ship flat-shaded characters.** Free, and defensible at 319 tris on a CRT --
+   but the cash stacks and case decals in section 4 need real texturing, so this
+   only defers the problem.
+2. **Vertex colours.** Bake the texture to vertex colours in Blender and draw with
+   `T3D_FLAG_SHADED` and no texture. Cheap, no TMEM cost, and it suits low-poly
+   characters; useless for the case numbers.
+3. **Emit Fast64-compatible material data from the export script.** The converter
+   reads `f3d_mat` from the glTF's material `extras`: combiners, `rdp_settings`,
+   `tex0`/`tex1` with `tex_reference_size`. Writing those as Blender custom
+   properties is the only route to properly textured models, and it is the one
+   that also gets the converter to set up tiles and the combiner for us -- which
+   would remove the hand-written render state in `scene_model_draw`. Brittle
+   against Fast64's schema, so pin what we generate and test it.
+
+Recommendation: (2) for characters, (3) before the case-number work in M3, since
+that milestone depends on texture atlases either way.
+
+**Testing changed too.** `tools/emu/n64emu.py` boots the ROM headlessly and
+captures frames, and `src/main.c` calls `debug_init_isviewer()` so the ROM's
+`debugf()` output — including libdragon's assertion and RSP crash dumps — is
+captured from the emulator. Do not debug rendering by reasoning about it; print
+from the ROM and look at the frames.
