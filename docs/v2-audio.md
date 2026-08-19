@@ -487,9 +487,23 @@ Trimming is an authoring step rather than part of `make`, for the same reason
 trimmed `nodeal.sf2` is small enough to commit — so an ordinary build still needs
 nothing but the N64 toolchain.
 
-```bash
-make bank SOURCE_BANK=assets/music/banks/whichever.sf2
+Which bank supplies which instrument is recorded in
+`assets/music/bank.recipe`, one source per line in priority order, because the
+bank is assembled from several and that choice has to live somewhere
+reproducible rather than in a shell history:
+
 ```
+banks/chaosbank-v1-9.sf2:drums          # the kit
+banks/rkhive-awe-rom-gm-synth.sf2:29    # the overdriven guitar
+banks/jns-gm-v2.sf2                     # bass, trumpet, and anything unclaimed
+```
+
+```bash
+make bank
+```
+
+`make bank` names the file it cannot find if a bank is missing, since the banks
+themselves are gitignored.
 
 ### Mixing banks
 
@@ -550,7 +564,15 @@ whole song; five are partial and useful as ingredients. Trimmed ROM cost:
 | `generaluser-gs` | 31,562 KiB | 858 KiB | 4/4 |
 | `unison-gm` | 28,572 KiB | 1,168 KiB | 4/4 |
 | `hs-tr808-drums` | 398 KiB | 15 KiB | percussion only |
-| `MIX-808-awe` (hybrid) | — | **27 KiB** | 4/4 |
+| `MIX-808-awe` (hybrid) | — | 27 KiB | 4/4 |
+
+Hybrids of those, auditioned against the menu theme:
+
+| Combo | kit | guitar | bass / trumpet | `.sf64` |
+|---|---|---|---|---:|
+| A | chaosbank | jns-gm-v2 | jns / **awe** | 340,122 B |
+| B | chaosbank | jns-gm-v2 | jns / jns | 541,689 B |
+| **C — chosen** | chaosbank | **awe** | jns / jns | **378,799 B** |
 
 Note that the largest source bank and the smallest are two hundred kilobytes
 apart after trimming and thirty megabytes apart before it. The ordering above is

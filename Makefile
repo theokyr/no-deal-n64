@@ -254,25 +254,39 @@ blends:
 		--python tools/blender_build_assets.py -- --out $(MODELS_DIR)
 .PHONY: blends
 
-# Trims SOURCE_BANK down to only the instruments and percussion keys the songs
-# actually play, and writes assets/music/nodeal.sf2 -- which is what the ROM
-# build converts. A General MIDI bank carries 128 instruments and a drum kit for
-# every style; our music uses four instruments and five drums, and the rest is
-# ROM we would pay for and never hear. Trimming is verified to render
-# bit-identical audio, so it costs nothing but size.
+# Trims the banks named in assets/music/bank.recipe down to only the instruments
+# and percussion keys the songs actually play, and writes assets/music/nodeal.sf2
+# -- which is what the ROM build converts. A General MIDI bank carries 128
+# instruments and a drum kit for every style; our music uses four instruments
+# and five drums, and the rest is ROM we would pay for and never hear. Trimming
+# is verified to render bit-identical audio, so it costs nothing but size.
+#
+# The recipe exists because the bank is assembled from several sources -- the
+# kit from one, the guitar from another -- and that choice has to be recorded
+# somewhere reproducible rather than in a shell history.
 #
 # This is an authoring step, not part of `make`, for the same reason `make
 # models` is: the source banks are large, not ours, and gitignored, while the
 # trimmed nodeal.sf2 is small enough to commit. Re-run it after adding an
 # instrument to a song, or that instrument goes missing with no error.
-SOURCE_BANK ?= $(MUSIC_DIR)/banks/source.sf2
+BANK_RECIPE := $(MUSIC_DIR)/bank.recipe
 
 bank:
-	@if [ ! -f "$(SOURCE_BANK)" ]; then \
-		echo "No source bank at $(SOURCE_BANK). Pass SOURCE_BANK=path/to/bank.sf2"; \
-		exit 1; \
-	fi
-	$(PYTHON) tools/sf_subset.py --bank $(SOURCE_BANK) \
+	@if [ ! -f "$(BANK_RECIPE)" ]; then echo "No $(BANK_RECIPE)"; exit 1; fi
+	@sources=""; \
+	while read -r line; do \
+		case "$$line" in ''|'#'*) continue;; esac; \
+		path="$(MUSIC_DIR)/$${line%%:*}"; \
+		suffix="$${line#*:}"; \
+		if [ "$$suffix" = "$$line" ]; then suffix=""; else suffix=":$$suffix"; fi; \
+		if [ ! -f "$$path" ]; then \
+			echo "$(BANK_RECIPE) names $$path, which is not there."; \
+			echo "The banks are gitignored; see docs/v2-audio.md for where they came from."; \
+			exit 1; \
+		fi; \
+		sources="$$sources --bank $$path$$suffix"; \
+	done < $(BANK_RECIPE); \
+	$(PYTHON) tools/sf_subset.py $$sources \
 		--out $(MUSIC_DIR)/nodeal.sf2 $(wildcard $(MUSIC_DIR)/*.mid)
 .PHONY: bank
 
