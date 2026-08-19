@@ -117,30 +117,35 @@ screen `.c` files include `../game.h`.
 ## The playing screen
 
 `screen_playing` is a second state machine nested inside the screen: a
-`PlayingPhase` (`Phase_StartingBoxSelection` → `Phase_Playing` →
-`Phase_BoxReveal` → `Phase_BankerOffer` → `Phase_FinalBoxReveal` →
-`Phase_GameOver`, with `Phase_DealAccepted` as a shortcut to game over).
-`update`, `draw`, and `input` each switch on the phase; the two grid-heavy
-phases delegate to `view_starting_box_selection_*` and `view_playing_*`.
+`PlayingView` (`View_SelectingBox` → `View_OpeningBoxes` → `View_BoxReveal` →
+`View_BankerOffer` → `View_FinalBoxReveal` → `View_GameOver`). It is
+presentation only — the rules' own phases live in `NoDealGame` and are queried,
+never mirrored — and the beats that exist purely to show something have no
+counterpart in the rules at all.
 
-Two things about that split are load-bearing:
+Four things about it are load-bearing:
 
-- **Views mutate `ScreenPlayingState` directly** and return nothing. Phase
+- **Views mutate `ScreenPlayingState` directly** and return nothing. View
   transitions are inferred afterwards by diffing the state: e.g.
-  `screen_playing_input` snapshots `openedBoxesCurrentRound`, calls
-  `view_playing_input`, and moves to `Phase_BoxReveal` if the counter grew. If
-  you add an action to a view, the phase change belongs in
+  `screen_playing_input` snapshots `game.totalOpened`, calls
+  `view_playing_input`, and moves to `View_BoxReveal` if the counter grew. If
+  you add an action to a view, the view change belongs in
   `screen_playing_input`, not in the view.
-- **All phase setup goes in `screen_playing_change_phase`**, keyed on the new
-  phase (and sometimes the old one — re-entering `Phase_Playing` from
-  `Phase_BoxReveal` deliberately preserves the cursor and skips round setup).
-  Never assign `currentPhase` directly to advance the game.
+- **All view setup goes in `screen_playing_change_view`**, keyed on the new
+  view. Never assign `view` directly to advance the game.
+- **A slot is a cell is a box index, for the whole game.** There is one 4x7
+  grid of 26 cells and it never re-lays-out: a case is a physical object in a
+  physical place, so opening one leaves a permanent hole and the cursor steps
+  over it (`grid_move_cursor_masked`). The two grids of the 2D game, which
+  renumbered every cell whenever a box was opened, are gone.
+- **`screen_playing_dress` is the only place the rules meet the set.** It reads
+  a `NoDealGame` and writes a `StudioDressing`, which is a plain value with no
+  pointers; nothing under `src/scene/` includes `src/logic/`. Adding a way for
+  the set to react to the game means adding a field there, not an include.
 
-The box array is rebuilt once, mid-game: on the first entry to `Phase_Playing`,
-`screen_playing_prepare_playing_boxes` copies the 26 boxes down to the 25 that
-are still in play, moving the player's pick into `playerBox`. Indices are
-therefore only comparable *within* a phase — `playerBoxIndex` refers to the
-pre-split array and is meaningless afterwards.
+Timed beats are all skippable. The camera moves exist to give the game a pulse,
+not to make a player who knows the rules sit through them, so `View_BoxReveal`
+and the banker's thinking time both end early on a button press.
 
 ## Conventions that will bite you
 

@@ -6,17 +6,20 @@
 
 #include "../logic/nodeal.h"
 #include "../rendering.h"
+#include "../scene/studio.h"
 #include "../ui/grid.h"
 
-// Grid shapes. The selection grid shows all 26 boxes; once the player has kept
-// one, the remaining 25 are laid out in a 5x5.
-#define VIEW_SELECTION_NUM_ROWS 4
-#define VIEW_SELECTION_NUM_COLS 7
-#define VIEW_SELECTION_GAP 5
-
-#define VIEW_PLAYING_NUM_ROWS 5
-#define VIEW_PLAYING_NUM_COLS 5
-#define VIEW_PLAYING_GAP 20
+// The board, as one shape for the whole game.
+//
+// There used to be two: a 4x7 selection grid of all 26 boxes, and a 5x5 grid of
+// the 25 left after the player kept one, which renumbered every cell whenever a
+// box was opened. In 3D a case is a physical object standing in a physical
+// place, so its slot is fixed for the whole game and an opened one leaves a
+// hole. That means cell index, box index and case slot are all the same number,
+// and the 4x7 layout with 26 cells is already the 7/7/7/5 the set is built to.
+#define VIEW_GRID_NUM_ROWS 4
+#define VIEW_GRID_NUM_COLS 7
+#define VIEW_GRID_GAP 5
 
 // What the player is looking at. This is presentation only: the beats that
 // exist purely to show something (a revealed box, the final box, the results)
@@ -40,29 +43,35 @@ struct ScreenPlayingState
     PlayingView view;
 
     // --- Presentation state -------------------------------------------------
-    int cursorCell;       // cell index in the current grid, not a box index
+    int cursorCell;       // grid slot, which is also a box index
     int pendingBoxIndex;  // box highlighted with A, committed with Start (-1 none)
     int revealedBoxIndex; // box being held on in View_BoxReveal (-1 none)
     bool noDealConfirmNeeded;
     int boxRevealDelay;   // frames left in View_BoxReveal
     int bankerOfferDelay; // frames of "Banker is thinking..."
 
-    sprite_t *box_sealed_sprite;
-    sprite_t *box_unsealed_sprite;
-    sprite_t *cursor_sprite;
+    // Which button is shown held down, and for how many more frames. The press
+    // has to outlive the input that caused it, because input is polled after
+    // drawing and the screen changes on the same frame.
+    int pressedButton;
+    int pressedButtonFrames;
 };
 
 ScreenPlayingState *screen_playing_create();
 void screen_playing_init(ScreenPlayingState *pScreenState);
 void screen_playing_destroy(ScreenPlayingState *pScreenState);
 void screen_playing_update(ScreenPlayingState *pScreenState);
+void screen_playing_draw_3d(ScreenPlayingState *pScreenState);
 void screen_playing_draw(ScreenPlayingState *pScreenState);
 void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_data keys);
 
-// Grid shape for the view currently on screen, and the box a grid cell shows
-// (-1 if the cell is empty). Views use these instead of knowing the rules.
-GridLayout screen_playing_grid(const ScreenPlayingState *pScreenState);
-int screen_playing_box_at_cell(const ScreenPlayingState *pScreenState, int cell);
-int screen_playing_cell_count(const ScreenPlayingState *pScreenState);
+// The grid the cursor moves in. One shape for every view, so this takes no
+// state beyond the layout constants -- kept as a function because the views
+// pass it to src/ui/grid.c.
+GridLayout screen_playing_grid(void);
+
+// Whether the cursor may land on a slot: a box that is still in play and is not
+// the player's own. Indexed by slot, which is also the box index.
+void screen_playing_selectable(const ScreenPlayingState *pScreenState, bool *out);
 
 #endif

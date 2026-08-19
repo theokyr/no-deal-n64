@@ -5,11 +5,15 @@
 
 #include "../../screen_playing.h"
 
-// Offsets shared with the selection view live there; this view only needs the
-// same cursor/text placement, so it reuses those names via that header.
+// Cursor drawing and cursor movement are shared with the selection view.
 #include "view_starting_box_selection.h"
 
-void view_playing_draw(ScreenPlayingState *pScreenState, sprite_t *box_unsealed, sprite_t *box_sealed, sprite_t *cursor);
+void view_playing_draw(ScreenPlayingState *pScreenState);
 void view_playing_input(ScreenPlayingState *pScreenState, struct controller_data keys);
+
+// The persistent corner readout: round, cases left to open this round, and the
+// number of the case the player kept. Drawn on every view, so it lives here
+// rather than being repeated per beat.
+void view_playing_draw_status(ScreenPlayingState *pScreenState);
 
 #endif

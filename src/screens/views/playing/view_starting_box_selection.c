@@ -1,79 +1,71 @@
 #include "view_starting_box_selection.h"
 #include <rdpq.h>
 #include "../../../fonts.h"
+#include "../../../game.h"
 #include "../../../rendering.h"
+#include "../../../scene/scene.h"
 #include "../../../ui/grid.h"
 
-// Shared by both playing views: walks the grid, blitting a box per cell and its
-// number on top. Returns nothing; the caller draws the cursor afterwards.
-void view_boxes_draw_grid(ScreenPlayingState *pScreenState, sprite_t *box_unsealed, sprite_t *box_sealed)
+// Draws the cursor over whichever case is selected, by projecting that case's
+// position through the live camera. There is no screen-space grid any more:
+// the cases are geometry, and where one lands on screen depends on where the
+// camera is, which only the renderer knows.
+void view_boxes_draw_cursor(ScreenPlayingState *pScreenState)
 {
-    const GridLayout layout = screen_playing_grid(pScreenState);
-    const int cells = screen_playing_cell_count(pScreenState);
+    const Studio *studio = game_studio();
+    if (!studio) return;
 
-    for (int cell = 0; cell < cells; ++cell)
-    {
-        int boxIndex = screen_playing_box_at_cell(pScreenState, cell);
-        if (boxIndex < 0) continue;
+    fm_vec3_t anchor;
+    if (!studio_case_anchor(studio, pScreenState->cursorCell, &anchor)) return;
 
-        const NoDealBox *box = &pScreenState->game.boxes[boxIndex];
+    float x, y;
+    // False when the case is behind the camera, which is not an error: the
+    // reveal and offer cameras look away from most of the board.
+    if (!scene_project(&anchor, &x, &y)) return;
 
-        int x, y;
-        if (!grid_cell_position(&layout, cell, &x, &y)) continue;
+    // Roughly centred. Pixel Operator Bold is proportional, but every digit in
+    // it is the same width, so a per-digit constant is exact for the only
+    // strings this ever draws.
+    const int number = pScreenState->cursorCell + 1;
+    const int halfWidth = (number < 10) ? 4 : 8;
 
-        rdpq_sprite_blit(box->isOpen ? box_unsealed : box_sealed, x, y, NULL);
-
-        if (box->isOpen) continue; // no number on an opened box
-
-        int textX = x + (box->number < 10 ? TEXT_BOX_OFFSET_X_ONE_DIGIT : TEXT_BOX_OFFSET_X_TWO_DIGITS);
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, textX, y + TEXT_BOX_OFFSET_Y, "^00%d", box->number);
-    }
+    rdpq_text_printf(NULL, FONT_SIZE_BODY, (int)x - halfWidth,
+                     (int)y + CURSOR_LABEL_OFFSET_Y, "^01%d", number);
 }
 
-// Draws the cursor over the current cell.
-void view_boxes_draw_cursor(ScreenPlayingState *pScreenState, sprite_t *cursor)
-{
-    const GridLayout layout = screen_playing_grid(pScreenState);
-    int x, y;
-    if (!grid_cell_position(&layout, pScreenState->cursorCell, &x, &y)) return;
-    rdpq_sprite_blit(cursor, x + CURSOR_BOX_OFFSET_X, y + CURSOR_BOX_OFFSET_Y, NULL);
-}
-
-// Moves the cursor for whichever grid is on screen. Shared by both views.
+// Moves the cursor over the cases still standing in the grid. Opened cases
+// leave permanent holes, so the move has to step over them -- see
+// grid_move_cursor_masked.
 void view_boxes_move_cursor(ScreenPlayingState *pScreenState, struct controller_data keys)
 {
-    const GridLayout layout = screen_playing_grid(pScreenState);
-    const int cells = screen_playing_cell_count(pScreenState);
+    const GridLayout layout = screen_playing_grid();
+
+    bool selectable[NUM_BOXES];
+    screen_playing_selectable(pScreenState, selectable);
+
     int cell = pScreenState->cursorCell;
 
-    if (keys.c[0].up)         cell = grid_move_cursor(&layout, cell, cells, GridMove_Up);
-    else if (keys.c[0].down)  cell = grid_move_cursor(&layout, cell, cells, GridMove_Down);
-    else if (keys.c[0].left)  cell = grid_move_cursor(&layout, cell, cells, GridMove_Left);
-    else if (keys.c[0].right) cell = grid_move_cursor(&layout, cell, cells, GridMove_Right);
+    if (keys.c[0].up)         cell = grid_move_cursor_masked(&layout, cell, NUM_BOXES, GridMove_Up, selectable);
+    else if (keys.c[0].down)  cell = grid_move_cursor_masked(&layout, cell, NUM_BOXES, GridMove_Down, selectable);
+    else if (keys.c[0].left)  cell = grid_move_cursor_masked(&layout, cell, NUM_BOXES, GridMove_Left, selectable);
+    else if (keys.c[0].right) cell = grid_move_cursor_masked(&layout, cell, NUM_BOXES, GridMove_Right, selectable);
 
     pScreenState->cursorCell = cell;
 }
 
-void view_starting_box_selection_draw(ScreenPlayingState *pScreenState, sprite_t *box_unsealed, sprite_t *box_sealed, sprite_t *cursor)
+void view_starting_box_selection_draw(ScreenPlayingState *pScreenState)
 {
-    if (!pScreenState || !box_sealed || !box_unsealed || !cursor)
-    {
-        rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 35, 30, "^00ERROR: Invalid sprites or state.");
-        return;
-    }
+    if (!pScreenState) return;
 
-    rdpq_text_printf(NULL, FONT_SIZE_H2, 85, 55, "^00PLEASE SELECT A BOX");
+    rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00PICK YOUR CASE");
 
     if (pScreenState->pendingBoxIndex >= 0)
     {
-        const NoDealBox *selected = &pScreenState->game.boxes[pScreenState->pendingBoxIndex];
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 95, 170, "^00Selected Box: ");
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 205, 170, "^00%d", selected->number);
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 42, 190, "^00Press Start to begin the game!");
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 58, "^01Keeping case %d",
+                         pScreenState->game.boxes[pScreenState->pendingBoxIndex].number);
     }
 
-    view_boxes_draw_grid(pScreenState, box_unsealed, box_sealed);
-    view_boxes_draw_cursor(pScreenState, cursor);
+    view_boxes_draw_cursor(pScreenState);
 }
 
 void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct controller_data keys)
@@ -82,11 +74,10 @@ void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct 
 
     view_boxes_move_cursor(pScreenState, keys);
 
-    // A highlights the box under the cursor. Committing it is the screen's job,
-    // on Start, so the player can change their mind first.
+    // A highlights the case under the cursor. Committing it is the screen's
+    // job, on Start, so the player can change their mind first.
     if (keys.c[0].A)
     {
-        int boxIndex = screen_playing_box_at_cell(pScreenState, pScreenState->cursorCell);
-        if (boxIndex >= 0) pScreenState->pendingBoxIndex = boxIndex;
+        pScreenState->pendingBoxIndex = pScreenState->cursorCell;
     }
 }

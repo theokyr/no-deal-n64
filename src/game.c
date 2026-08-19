@@ -101,6 +101,9 @@ void game_draw()
     case ScreenMenu:
         screen_menu_draw_3d(state->screenMenuState);
         break;
+    case ScreenPlaying:
+        screen_playing_draw_3d(state->screenPlayingState);
+        break;
     default:
         // Screens with no 3D content still need the frame cleared.
         scene_frame_begin(RGBA32(0, 0, 0, 0xFF));

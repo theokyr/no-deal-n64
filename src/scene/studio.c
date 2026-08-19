@@ -140,10 +140,14 @@ static const float playerCasePosition[3] = {2.34f, TABLE_TOP_Y, -1.04f};
 #define CASE_NUMBER_OFFSET_Y 0.20f
 #define CASE_NUMBER_OFFSET_Z 0.062f
 
+// How far a pressed button sinks. The dome is about 0.05 tall, so this is
+// most of its travel without burying it in the table.
+#define BUTTON_PRESS_DEPTH 0.022f
+
 // How far the case under the cursor leans out of the grid. Small on purpose:
 // enough to separate it from its neighbours, not enough to break the wall.
-#define CASE_HIGHLIGHT_LIFT 0.05f
-#define CASE_HIGHLIGHT_OUT 0.07f
+#define CASE_HIGHLIGHT_LIFT 0.09f
+#define CASE_HIGHLIGHT_OUT 0.17f
 
 static const char *const modelPaths[StudioModel_Count] = {
     [StudioModel_Studio] = "rom:/studio.t3dm",
@@ -197,9 +201,22 @@ static void studio_place_everything(Studio *pStudio)
         const StudioPlacement *placement = &placements[i];
         if (!(placement->views & viewBit)) continue;
 
-        set_instance(pStudio, placement->model, used[placement->model]++,
-                     placement->position, placement->rotationDegrees,
-                     placement->scale);
+        int index = used[placement->model]++;
+        float position[3] = {placement->position[0], placement->position[1],
+                             placement->position[2]};
+
+        // A pressed button sinks into the table. It is done here, on the
+        // matrix, rather than with the dome's Press action, because both
+        // buttons are copies of one model and therefore share one skeleton --
+        // posing the bone would press them both.
+        if (placement->model == StudioModel_Button &&
+            index == pStudio->dressing.pressedButton)
+        {
+            position[1] -= BUTTON_PRESS_DEPTH;
+        }
+
+        set_instance(pStudio, placement->model, index, position,
+                     placement->rotationDegrees, placement->scale);
     }
 
     for (int i = 0; i < StudioModel_Count; ++i)
@@ -225,13 +242,17 @@ static void studio_place_cases(Studio *pStudio)
         return;
     }
 
+    const StudioDressing *dressing = &pStudio->dressing;
+
     int drawn = 0;
     for (int slot = 0; slot < STUDIO_CASE_COUNT; ++slot)
     {
+        if (!dressing->caseInGrid[slot]) continue;
+
         float position[3];
         case_position(slot, position);
 
-        if (slot == pStudio->focusCase)
+        if (slot == dressing->highlightedCase)
         {
             position[1] += CASE_HIGHLIGHT_LIFT;
             position[2] += CASE_HIGHLIGHT_OUT;
@@ -246,6 +267,25 @@ static void studio_place_cases(Studio *pStudio)
                      (float[3]){0, 0, 0}, 1.0f);
 
         pStudio->caseNumber[drawn] = slot + 1;
+        ++drawn;
+    }
+
+    // The case the player kept, on the table. It is the same model and the
+    // same number decal as any other case; only the matrix differs, which is
+    // why it costs one more instance rather than another asset.
+    if (dressing->playerCase >= 0 && dressing->playerCase < STUDIO_CASE_COUNT)
+    {
+        float position[3] = {playerCasePosition[0], playerCasePosition[1],
+                             playerCasePosition[2]};
+        const float rotation[3] = {0, PLAYER_CASE_ROTATION_Y, 0};
+
+        set_instance(pStudio, StudioModel_CaseClosed, drawn, position, rotation, 1.0f);
+
+        position[1] += CASE_NUMBER_OFFSET_Y;
+        position[2] += CASE_NUMBER_OFFSET_Z;
+        set_instance(pStudio, StudioModel_CaseNumber, drawn, position, rotation, 1.0f);
+
+        pStudio->caseNumber[drawn] = dressing->playerCase + 1;
         ++drawn;
     }
 
@@ -276,6 +316,7 @@ bool studio_init(Studio *pStudio)
     memset(pStudio, 0, sizeof(*pStudio));
 
     pStudio->focusCase = -1;
+    studio_dressing_default(&pStudio->dressing);
 
     int loaded = 0;
     for (int i = 0; i < StudioModel_Count; ++i)
@@ -317,8 +358,6 @@ bool studio_init(Studio *pStudio)
                      &pStudio->showModelIdle, "Idle", true);
     scene_anim_start(&pStudio->models[StudioModel_Phone],
                      &pStudio->phoneRing, "Ring", true);
-    scene_anim_start(&pStudio->models[StudioModel_Button],
-                     &pStudio->buttonPress, "Press", true);
     scene_anim_start(&pStudio->models[StudioModel_Banker],
                      &pStudio->bankerIdle, "Idle", true);
 
@@ -338,7 +377,6 @@ void studio_free(Studio *pStudio)
     scene_anim_stop(&pStudio->hostIdle);
     scene_anim_stop(&pStudio->showModelIdle);
     scene_anim_stop(&pStudio->phoneRing);
-    scene_anim_stop(&pStudio->buttonPress);
     scene_anim_stop(&pStudio->bankerIdle);
 
     for (int i = 0; i < StudioModel_Count; ++i)
@@ -408,13 +446,13 @@ static void shot_case_reveal(const Studio *pStudio, StudioShot *out)
         case_position(pStudio->focusCase, position);
     }
 
-    out->eye[0] = position[0] + 0.40f + drift(pStudio, 0.04f, 0.0f);
-    out->eye[1] = position[1] + 0.55f;
-    out->eye[2] = position[2] + 2.60f;
+    out->eye[0] = position[0] + 0.46f + drift(pStudio, 0.04f, 0.0f);
+    out->eye[1] = position[1] + 0.60f;
+    out->eye[2] = position[2] + 3.20f;
     out->target[0] = position[0];
-    out->target[1] = position[1] + 0.14f;
+    out->target[1] = position[1] + 0.13f;
     out->target[2] = position[2];
-    out->fov = 46.0f;
+    out->fov = 42.0f;
 }
 
 // C3 OFFER_TABLE: the table, the phone, the two buttons and the host behind
@@ -493,6 +531,22 @@ void studio_camera_set(Studio *pStudio, StudioView view)
     pStudio->viewFrames = 0;
 }
 
+void studio_dressing_default(StudioDressing *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    for (int i = 0; i < STUDIO_CASE_COUNT; ++i) out->caseInGrid[i] = true;
+    out->highlightedCase = -1;
+    out->playerCase = -1;
+    out->pressedButton = -1;
+}
+
+void studio_set_dressing(Studio *pStudio, const StudioDressing *dressing)
+{
+    if (!pStudio || !dressing) return;
+    pStudio->dressing = *dressing;
+}
+
 void studio_focus_case(Studio *pStudio, int slot)
 {
     if (!pStudio) return;
@@ -504,7 +558,8 @@ bool studio_case_anchor(const Studio *pStudio, int slot, fm_vec3_t *out)
     if (!pStudio || !out) return false;
 
     float position[3];
-    if (slot == STUDIO_PLAYER_CASE_SLOT)
+    if (slot == STUDIO_PLAYER_CASE_SLOT ||
+        (slot >= 0 && slot == pStudio->dressing.playerCase))
     {
         position[0] = playerCasePosition[0];
         position[1] = playerCasePosition[1];
@@ -513,7 +568,7 @@ bool studio_case_anchor(const Studio *pStudio, int slot, fm_vec3_t *out)
     else if (slot >= 0 && slot < STUDIO_CASE_COUNT)
     {
         case_position(slot, position);
-        if (slot == pStudio->focusCase)
+        if (slot == pStudio->dressing.highlightedCase)
         {
             position[1] += CASE_HIGHLIGHT_LIFT;
             position[2] += CASE_HIGHLIGHT_OUT;
@@ -576,16 +631,20 @@ void studio_update(Studio *pStudio)
 
     scene_anim_update(&pStudio->hostIdle, SCENE_FRAME_SECONDS);
     scene_anim_update(&pStudio->showModelIdle, SCENE_FRAME_SECONDS);
-    scene_anim_update(&pStudio->phoneRing, SCENE_FRAME_SECONDS);
-    scene_anim_update(&pStudio->buttonPress, SCENE_FRAME_SECONDS);
     scene_anim_update(&pStudio->bankerIdle, SCENE_FRAME_SECONDS);
+
+    // The handset only bobs while the banker is on the line. Left running it
+    // reads as a fault in the set rather than as a phone.
+    if (pStudio->dressing.phoneRinging)
+    {
+        scene_anim_update(&pStudio->phoneRing, SCENE_FRAME_SECONDS);
+    }
 
     // One pose recalculation per rigged model, after every animation that
     // touches it has run.
     scene_model_pose_update(&pStudio->models[StudioModel_Host]);
     scene_model_pose_update(&pStudio->models[StudioModel_ShowModel]);
     scene_model_pose_update(&pStudio->models[StudioModel_Phone]);
-    scene_model_pose_update(&pStudio->models[StudioModel_Button]);
     scene_model_pose_update(&pStudio->models[StudioModel_Banker]);
 
     // The camera is placed here rather than at draw time because t3d advances

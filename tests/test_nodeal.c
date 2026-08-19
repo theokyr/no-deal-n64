@@ -302,11 +302,12 @@ static void test_grid_layout_and_cursor(void)
     CHECK(!grid_cell_position(&selection, 28, &x, &y));
     CHECK(!grid_cell_position(&selection, -1, &x, &y));
 
-    // The 4x7 grid has 28 cells but only 26 boxes: moves onto the two spare
-    // cells are refused rather than landing on a box that does not exist.
+    // The 4x7 grid has 28 cells but only 26 boxes. A move onto one of the two
+    // spare cells carries on in the same direction rather than stopping: the
+    // cursor keeps moving, and the ragged end of the last row is not a wall.
     CHECK(grid_move_cursor(&selection, 21, NUM_BOXES, GridMove_Right) == 22);
-    CHECK(grid_move_cursor(&selection, 25, NUM_BOXES, GridMove_Right) == 25); // would be 26
-    CHECK(grid_move_cursor(&selection, 19, NUM_BOXES, GridMove_Down) == 19);  // would be 26
+    CHECK(grid_move_cursor(&selection, 25, NUM_BOXES, GridMove_Right) == 21); // over 26, 27, wraps
+    CHECK(grid_move_cursor(&selection, 19, NUM_BOXES, GridMove_Down) == 5);   // over 26, wraps
 
     // Wrapping.
     CHECK(grid_move_cursor(&selection, 0, NUM_BOXES, GridMove_Left) == 6);
@@ -316,6 +317,49 @@ static void test_grid_layout_and_cursor(void)
     GridLayout playing = {5, 5, 24, 16, 20};
     CHECK(grid_move_cursor(&playing, 24, 25, GridMove_Right) == 20);
     CHECK(grid_move_cursor(&playing, 24, 25, GridMove_Down) == 4);
+}
+
+static void test_grid_cursor_skips_gaps(void)
+{
+    // The 3D board keeps a case in the same slot for the whole game, so an
+    // opened one leaves a permanent hole. By the last round most of the board
+    // is holes, and a cursor that stops at the first one is unusable.
+    GridLayout grid = {4, 7, 24, 16, 5};
+    bool open[NUM_BOXES];
+    for (int i = 0; i < NUM_BOXES; ++i) open[i] = true;
+
+    // A run of holes is stepped over in one press.
+    open[3] = open[4] = open[5] = false;
+    CHECK(grid_move_cursor_masked(&grid, 2, NUM_BOXES, GridMove_Right, open) == 6);
+    CHECK(grid_move_cursor_masked(&grid, 6, NUM_BOXES, GridMove_Left, open) == 2);
+
+    // Vertically too.
+    for (int i = 0; i < NUM_BOXES; ++i) open[i] = true;
+    open[12] = false;
+    CHECK(grid_move_cursor_masked(&grid, 5, NUM_BOXES, GridMove_Down, open) == 19);
+
+    // The ragged last row is the same kind of gap: the fourth row has five
+    // cells, so down from 19 passes over the cell that would be 26 and wraps
+    // to the top of the column.
+    for (int i = 0; i < NUM_BOXES; ++i) open[i] = true;
+    CHECK(grid_move_cursor_masked(&grid, 19, NUM_BOXES, GridMove_Down, open) == 5);
+
+    // One case left: every direction finds it, and it is never the cursor's
+    // own cell that is returned by accident.
+    for (int i = 0; i < NUM_BOXES; ++i) open[i] = false;
+    open[17] = true;
+    CHECK(grid_move_cursor_masked(&grid, 17, NUM_BOXES, GridMove_Right, open) == 17);
+    CHECK(grid_move_cursor_masked(&grid, 17, NUM_BOXES, GridMove_Up, open) == 17);
+
+    // Nothing selectable at all terminates rather than walking the wrap for
+    // ever, and leaves the cursor where it was.
+    for (int i = 0; i < NUM_BOXES; ++i) open[i] = false;
+    CHECK(grid_move_cursor_masked(&grid, 9, NUM_BOXES, GridMove_Down, open) == 9);
+    CHECK(grid_move_cursor_masked(&grid, 9, NUM_BOXES, GridMove_Left, open) == 9);
+
+    // A NULL mask is exactly grid_move_cursor.
+    CHECK(grid_move_cursor_masked(&grid, 0, NUM_BOXES, GridMove_Left, NULL) ==
+          grid_move_cursor(&grid, 0, NUM_BOXES, GridMove_Left));
 }
 
 int main(void)
@@ -334,6 +378,7 @@ int main(void)
         {"offer grows over the game", test_offer_grows_over_the_game},
         {"money formatting", test_money_formatting},
         {"grid layout and cursor", test_grid_layout_and_cursor},
+        {"grid cursor skips gaps", test_grid_cursor_skips_gaps},
     };
 
     for (unsigned i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i)

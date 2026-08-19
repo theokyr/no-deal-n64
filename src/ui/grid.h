@@ -35,4 +35,16 @@ typedef enum
 
 int grid_move_cursor(const GridLayout *layout, int index, int cellCount, GridMove move);
 
+// As grid_move_cursor, but keeps going in the same direction over cells that
+// are not selectable, and gives up at the original cell if the whole row or
+// column is unselectable.
+//
+// The 3D case grid needs this because a case that has been opened leaves the
+// board and its slot stays empty for the rest of the game: without skipping,
+// the cursor lands on holes and A does nothing, and by the last round most of
+// the board is holes. `selectable` is indexed by cell and must have at least
+// `cellCount` entries; passing NULL behaves exactly like grid_move_cursor.
+int grid_move_cursor_masked(const GridLayout *layout, int index, int cellCount,
+                            GridMove move, const bool *selectable);
+
 #endif // UI_GRID_H

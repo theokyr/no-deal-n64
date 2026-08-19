@@ -11,8 +11,13 @@
 #include "views/playing/view_playing.h"
 
 // Phase timings, in frames (the game runs at the display refresh rate).
-#define BANKER_OFFER_DELAY_FRAMES 120 // ~2s of "Banker is thinking..."
-#define BOX_REVEAL_DELAY_FRAMES 60    // ~1s holding on an opened box
+#define BANKER_OFFER_DELAY_FRAMES 150 // the banker cutaway plays over this
+#define BOX_REVEAL_DELAY_FRAMES 90    // holding on an opened case
+
+// How long a button stays visibly held down. Input is polled after drawing, so
+// a press that only lasted while the button was down would never be drawn at
+// all -- the screen has already moved on by the next frame.
+#define BUTTON_PRESS_FRAMES 18
 
 static void screen_playing_change_view(ScreenPlayingState *pScreenState, PlayingView newView);
 
@@ -40,23 +45,43 @@ static void screen_playing_follow_game(ScreenPlayingState *pScreenState)
     }
 }
 
+// Puts the cursor on a slot that still holds a case. Called whenever the board
+// changes under it: the slot the player just opened is a hole a frame later,
+// and leaving the cursor on it would make A do nothing.
+static void screen_playing_settle_cursor(ScreenPlayingState *pScreenState)
+{
+    bool selectable[NUM_BOXES];
+    screen_playing_selectable(pScreenState, selectable);
+
+    if (pScreenState->cursorCell >= 0 && pScreenState->cursorCell < NUM_BOXES &&
+        selectable[pScreenState->cursorCell])
+    {
+        return;
+    }
+
+    for (int slot = 0; slot < NUM_BOXES; ++slot)
+    {
+        if (selectable[slot])
+        {
+            pScreenState->cursorCell = slot;
+            return;
+        }
+    }
+}
+
 static void screen_playing_change_view(ScreenPlayingState *pScreenState, PlayingView newView)
 {
     if (!pScreenState) return;
 
-    PlayingView oldView = pScreenState->view;
     pScreenState->view = newView;
 
     switch (newView)
     {
     case View_SelectingBox:
-        pScreenState->cursorCell = 0;
         break;
     case View_OpeningBoxes:
         pScreenState->revealedBoxIndex = -1;
-        // Entering the in-play grid for the first time changes the grid shape,
-        // so the cursor has to come back inside it.
-        if (oldView == View_SelectingBox) pScreenState->cursorCell = 0;
+        screen_playing_settle_cursor(pScreenState);
         break;
     case View_BoxReveal:
         pScreenState->boxRevealDelay = BOX_REVEAL_DELAY_FRAMES;
@@ -83,10 +108,8 @@ ScreenPlayingState *screen_playing_create()
     screen->noDealConfirmNeeded = false;
     screen->boxRevealDelay = 0;
     screen->bankerOfferDelay = 0;
-
-    screen->box_sealed_sprite = NULL;
-    screen->box_unsealed_sprite = NULL;
-    screen->cursor_sprite = NULL;
+    screen->pressedButton = -1;
+    screen->pressedButtonFrames = 0;
 
     // Seeded from the hardware counter, so each game deals a different board.
     nodeal_init(&screen->game, (unsigned)TICKS_READ());
@@ -98,17 +121,8 @@ void screen_playing_init(ScreenPlayingState *pScreenState)
 {
     if (pScreenState == NULL) return;
 
-    pScreenState->box_sealed_sprite = sprite_load("rom://box_sealed.sprite");
-    pScreenState->box_unsealed_sprite = sprite_load("rom://box_unsealed.sprite");
-    pScreenState->cursor_sprite = sprite_load("rom://cursor.sprite");
-
-    if (!pScreenState->box_sealed_sprite || !pScreenState->box_unsealed_sprite || !pScreenState->cursor_sprite)
-    {
-        debugf("Failed to load one or more sprites\n");
-        screen_playing_change_view(pScreenState, View_GameOver);
-        return;
-    }
-
+    // No sprites: the cases, their numbers and the board are all geometry now,
+    // and the selection marker is text drawn over the case it is on.
     screen_playing_change_view(pScreenState, View_SelectingBox);
 }
 
@@ -116,44 +130,106 @@ void screen_playing_destroy(ScreenPlayingState *pScreenState)
 {
     if (pScreenState == NULL) return;
 
-    // The game state owns no allocations, so there is nothing to tear down
-    // beyond the sprites and the struct itself.
-    if (pScreenState->box_sealed_sprite) sprite_free(pScreenState->box_sealed_sprite);
-    if (pScreenState->box_unsealed_sprite) sprite_free(pScreenState->box_unsealed_sprite);
-    if (pScreenState->cursor_sprite) sprite_free(pScreenState->cursor_sprite);
-
+    // The game state owns no allocations and this screen loads no assets, so
+    // there is nothing to tear down beyond the struct itself.
     free(pScreenState);
 }
 
 // --- Grid mapping ----------------------------------------------------------
 
-GridLayout screen_playing_grid(const ScreenPlayingState *pScreenState)
+GridLayout screen_playing_grid(void)
 {
-    if (pScreenState && pScreenState->view != View_SelectingBox)
-    {
-        return (GridLayout){VIEW_PLAYING_NUM_ROWS, VIEW_PLAYING_NUM_COLS,
-                            BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_PLAYING_GAP};
-    }
-    return (GridLayout){VIEW_SELECTION_NUM_ROWS, VIEW_SELECTION_NUM_COLS,
-                        BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_SELECTION_GAP};
+    return (GridLayout){VIEW_GRID_NUM_ROWS, VIEW_GRID_NUM_COLS,
+                        BOX_SPRITE_WIDTH, BOX_SPRITE_HEIGHT, VIEW_GRID_GAP};
 }
 
-int screen_playing_cell_count(const ScreenPlayingState *pScreenState)
+void screen_playing_selectable(const ScreenPlayingState *pScreenState, bool *out)
 {
-    if (!pScreenState) return 0;
-    // Before a box is kept every box is on the board; afterwards the kept box
-    // leaves the grid.
-    return (pScreenState->view == View_SelectingBox) ? NUM_BOXES : NUM_BOXES - 1;
+    if (!out) return;
+
+    for (int slot = 0; slot < NUM_BOXES; ++slot)
+    {
+        if (!pScreenState)
+        {
+            out[slot] = false;
+            continue;
+        }
+
+        // Before a box is kept every box is a candidate; afterwards the rules
+        // already know which are still in play, and the player's own is not.
+        out[slot] = (pScreenState->game.playerBoxIndex < 0)
+                        ? !pScreenState->game.boxes[slot].isOpen
+                        : nodeal_box_in_play(&pScreenState->game, slot);
+    }
 }
 
-int screen_playing_box_at_cell(const ScreenPlayingState *pScreenState, int cell)
+// --- Dressing --------------------------------------------------------------
+
+// Translates the rules into what the set should look like. This is the only
+// place the two meet: src/scene/ knows nothing about NoDealGame, and everything
+// it needs is in this struct.
+static void screen_playing_dress(ScreenPlayingState *pScreenState, Studio *studio)
 {
-    if (!pScreenState || cell < 0) return -1;
-    if (pScreenState->view == View_SelectingBox)
+    StudioDressing dressing;
+    studio_dressing_default(&dressing);
+
+    const NoDealGame *game = &pScreenState->game;
+
+    for (int slot = 0; slot < NUM_BOXES; ++slot)
     {
-        return (cell < NUM_BOXES) ? cell : -1;
+        // A case is in the wall unless it has been opened or taken out of it.
+        dressing.caseInGrid[slot] = !game->boxes[slot].isOpen &&
+                                    slot != game->playerBoxIndex;
     }
-    return nodeal_in_play_index(&pScreenState->game, cell);
+
+    // Except the one being revealed. The rules mark a box open the instant it
+    // is opened, but the reveal camera is pointed at that exact slot for the
+    // next second and a half -- so it has to still have a case in it, or the
+    // shot is of the hole where the case used to be.
+    if (pScreenState->view == View_BoxReveal && pScreenState->revealedBoxIndex >= 0)
+    {
+        dressing.caseInGrid[pScreenState->revealedBoxIndex] = true;
+    }
+
+    dressing.playerCase = game->playerBoxIndex;
+    dressing.pressedButton = pScreenState->pressedButton;
+    dressing.phoneRinging = (pScreenState->view == View_BankerOffer) &&
+                            (pScreenState->bankerOfferDelay > 0);
+
+    // What leans out of the wall: the case the cursor is on while the player is
+    // choosing, and the case being opened while the camera is in on it. On an
+    // offer, nothing -- the board is background there.
+    if (pScreenState->view == View_SelectingBox || pScreenState->view == View_OpeningBoxes)
+    {
+        dressing.highlightedCase = pScreenState->cursorCell;
+    }
+    else if (pScreenState->view == View_BoxReveal)
+    {
+        dressing.highlightedCase = pScreenState->revealedBoxIndex;
+    }
+
+    studio_set_dressing(studio, &dressing);
+}
+
+// Which camera each beat is seen through. The banker offer is two shots: the
+// cutaway while he is deciding, and the table once the number is on the screen.
+static StudioView screen_playing_camera(const ScreenPlayingState *pScreenState)
+{
+    switch (pScreenState->view)
+    {
+    case View_SelectingBox:
+    case View_OpeningBoxes:
+        return StudioView_WideGrid;
+    case View_BoxReveal:
+        return StudioView_CaseReveal;
+    case View_BankerOffer:
+        return (pScreenState->bankerOfferDelay > 0) ? StudioView_Banker
+                                                    : StudioView_OfferTable;
+    case View_FinalBoxReveal:
+    case View_GameOver:
+        return StudioView_PlayerCase;
+    }
+    return StudioView_WideGrid;
 }
 
 // --- Update ----------------------------------------------------------------
@@ -173,9 +249,32 @@ void screen_playing_update(ScreenPlayingState *pScreenState)
     default:
         break;
     }
+
+    if (pScreenState->pressedButtonFrames > 0 && --pScreenState->pressedButtonFrames == 0)
+    {
+        pScreenState->pressedButton = -1;
+    }
+
+    Studio *studio = game_studio();
+    if (!studio) return;
+
+    screen_playing_dress(pScreenState, studio);
+    studio_focus_case(studio, pScreenState->revealedBoxIndex);
+    studio_camera_set(studio, screen_playing_camera(pScreenState));
+    studio_update(studio);
 }
 
 // --- Draw ------------------------------------------------------------------
+
+void screen_playing_draw_3d(ScreenPlayingState *pScreenState)
+{
+    (void)pScreenState;
+
+    scene_frame_begin(RGBA32(12, 14, 34, 0xFF));
+
+    Studio *studio = game_studio();
+    if (studio) studio_draw(studio);
+}
 
 void screen_playing_draw(ScreenPlayingState *pScreenState)
 {
@@ -185,148 +284,106 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         return;
     }
 
-    if (!pScreenState->box_sealed_sprite || !pScreenState->box_unsealed_sprite || !pScreenState->cursor_sprite)
-    {
-        rdpq_text_printf(NULL, FONT_SIZE_DEBUG, 35, 30, "^00ERROR: Sprites not loaded.");
-        return;
-    }
-
     const NoDealGame *game = &pScreenState->game;
 
     switch (pScreenState->view)
     {
     case View_SelectingBox:
-        view_starting_box_selection_draw(pScreenState, pScreenState->box_unsealed_sprite,
-                                        pScreenState->box_sealed_sprite, pScreenState->cursor_sprite);
+        view_starting_box_selection_draw(pScreenState);
         break;
     case View_OpeningBoxes:
-        view_playing_draw(pScreenState, pScreenState->box_unsealed_sprite,
-                          pScreenState->box_sealed_sprite, pScreenState->cursor_sprite);
+        view_playing_draw(pScreenState);
         break;
     case View_BoxReveal:
         if (pScreenState->revealedBoxIndex >= 0 && pScreenState->revealedBoxIndex < NUM_BOXES)
         {
             const NoDealBox *revealed = &game->boxes[pScreenState->revealedBoxIndex];
 
-            int centerX = SCREEN_WIDTH / 2 - BOX_SPRITE_WIDTH;
-            int centerY = SCREEN_HEIGHT / 2 - BOX_SPRITE_HEIGHT;
-
-            rdpq_sprite_blit(pScreenState->box_unsealed_sprite, centerX, centerY, NULL);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, centerX, centerY - 20, "^00#%d", revealed->number);
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00CASE %d", revealed->number);
 
             char prize[32];
             if (revealed->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_WIDTH / 2 - 40,
-                                 centerY + BOX_SPRITE_HEIGHT + 20, "^00%s", revealed->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 56, "^02%s", revealed->trashName);
             }
             else
             {
                 money_format(prize, sizeof(prize), revealed->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_WIDTH / 2 - 40,
-                                 centerY + BOX_SPRITE_HEIGHT + 20, "^00%s", prize);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 56, "^03%s", prize);
             }
         }
         break;
     case View_BankerOffer:
-        rdpq_text_printf(NULL, FONT_SIZE_H2, 85, 55, "^00BANKER OFFER");
-
         if (pScreenState->bankerOfferDelay <= 0)
         {
             char offer[24];
             money_format(offer, sizeof(offer), (int)game->bankerOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 100, 100, "^00%s", offer);
-
-            if (pScreenState->noDealConfirmNeeded)
-            {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 35, 150, "^00Press B again to confirm NO DEAL");
-            }
-            else
-            {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 35, 150, "^00Deal (START) or No Deal (B)?");
-            }
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00THE OFFER");
+            rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 68, "^03%s", offer);
         }
         else
         {
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 65, 150, "^00Banker is thinking...");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00THE BANKER");
         }
         break;
     case View_FinalBoxReveal:
     {
-        rdpq_text_printf(NULL, FONT_SIZE_H2, 80, 55, "^00REVEALING YOUR BOX...");
-
         const NoDealBox *playerBox = nodeal_player_box(game);
+        rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 34, "^00YOUR CASE");
+
         if (playerBox)
         {
-            int boxX = (SCREEN_WIDTH - BOX_SPRITE_WIDTH) / 2;
-            int boxY = 90;
-            rdpq_sprite_blit(pScreenState->box_unsealed_sprite, boxX, boxY, NULL);
-
             if (playerBox->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, boxX - 10, boxY + BOX_SPRITE_HEIGHT + 10,
-                                 "^00%s", playerBox->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 60, "^02%s", playerBox->trashName);
             }
             else
             {
                 char prize[32];
                 money_format(prize, sizeof(prize), playerBox->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, boxX - 10, boxY + BOX_SPRITE_HEIGHT + 10,
-                                 "^00%s", prize);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 60, "^03%s", prize);
             }
         }
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 70, 160, "^00Press A/Start to continue");
         break;
     }
     case View_GameOver:
     {
-        rdpq_text_printf(NULL, FONT_SIZE_H1, 100, 80, "^00GAME OVER");
-
         const NoDealBox *playerBox = nodeal_player_box(game);
         char value[32];
+
+        rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 40, "^00GAME OVER");
 
         if (game->outcome == NoDealOutcome_DealAccepted)
         {
             money_format(value, sizeof(value), (int)game->acceptedOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 50, 120, "^00You accepted the offer: %s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 62, "^00You took the deal");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 80, "^03%s", value);
+        }
+        else if (playerBox && playerBox->trashName)
+        {
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 62, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 80, "^02%s", playerBox->trashName);
         }
         else if (playerBox)
         {
-            if (playerBox->trashName)
-            {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 50, 120, "^00Your box contained: %s",
-                                 playerBox->trashName);
-            }
-            else
-            {
-                money_format(value, sizeof(value), playerBox->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 50, 120, "^00Your box contained: %s", value);
-            }
+            money_format(value, sizeof(value), playerBox->prizeValue);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 62, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 80, "^03%s", value);
         }
-        else
-        {
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 50, 120, "^00Game finished.");
-        }
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 70, 160, "^00Press Start/B to return");
         break;
     }
     }
 
-    // Common HUD.
-    if (pScreenState->view == View_OpeningBoxes)
-    {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, 220, "^00Round: %d Boxes To Open: %d",
-                         game->round, nodeal_boxes_left_this_round(game));
-    }
-
-    const NoDealBox *playerBox = nodeal_player_box(game);
-    if (playerBox)
-    {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 230, 10, "^00Your Box: %d", playerBox->number);
-    }
+    view_playing_draw_status(pScreenState);
 }
 
 // --- Input -----------------------------------------------------------------
+
+static void screen_playing_press_button(ScreenPlayingState *pScreenState, int button)
+{
+    pScreenState->pressedButton = button;
+    pScreenState->pressedButtonFrames = BUTTON_PRESS_FRAMES;
+}
 
 void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_data keys)
 {
@@ -361,20 +418,32 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
     }
 
     case View_BoxReveal:
+        // Skippable, as every timed beat is: the camera moves are there to
+        // give the game a pulse, not to make a player who already knows the
+        // rules sit through them.
         if (pScreenState->boxRevealDelay <= 0 || keys.c[0].A || keys.c[0].start)
         {
             pScreenState->revealedBoxIndex = -1;
             screen_playing_follow_game(pScreenState);
+            screen_playing_settle_cursor(pScreenState);
         }
         break;
 
     case View_BankerOffer:
-        if (pScreenState->bankerOfferDelay > 0) break;
+        if (pScreenState->bankerOfferDelay > 0)
+        {
+            if (keys.c[0].A || keys.c[0].start || keys.c[0].B)
+            {
+                pScreenState->bankerOfferDelay = 0;
+            }
+            break;
+        }
 
         if (pScreenState->noDealConfirmNeeded)
         {
             if (keys.c[0].B)
             {
+                screen_playing_press_button(pScreenState, 1);
                 if (nodeal_reject_deal(&pScreenState->game))
                 {
                     pScreenState->noDealConfirmNeeded = false;
@@ -388,14 +457,16 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
         }
         else if (keys.c[0].start)
         {
+            screen_playing_press_button(pScreenState, 0);
             if (nodeal_accept_deal(&pScreenState->game))
             {
-                // Taking the deal skips straight to the results.
+                // Taking the deal skips the reveal of the player's own case.
                 screen_playing_change_view(pScreenState, View_GameOver);
             }
         }
         else if (keys.c[0].B)
         {
+            screen_playing_press_button(pScreenState, 1);
             pScreenState->noDealConfirmNeeded = true;
         }
         break;

@@ -63,6 +63,33 @@ typedef enum
 #define STUDIO_CASE_SLOTS (STUDIO_CASE_COUNT + 1)
 #define STUDIO_PLAYER_CASE_SLOT STUDIO_CASE_COUNT
 
+// What the set is dressed to show. This is the whole interface between the
+// rules and the set: the screen fills one in from a NoDealGame every frame, and
+// nothing under src/scene/ includes src/logic/. It is a plain value with no
+// pointers, so it can be assigned and compared like any other.
+typedef struct
+{
+    // Which grid slots still hold a case. A slot empties when its case is
+    // opened, or when the player keeps it -- a kept case moves to the table
+    // rather than staying in the wall.
+    bool caseInGrid[STUDIO_CASE_COUNT];
+
+    // The slot under the cursor, which leans out of the grid. -1 for none.
+    int highlightedCase;
+
+    // The slot whose case the player kept, drawn on the offer table instead of
+    // in the grid. -1 until they choose.
+    int playerCase;
+
+    // Which button is held down, as an offset rather than a pose: both button
+    // copies share one skeleton, so a bone animation cannot press one and
+    // leave the other alone. 0 is DEAL, 1 is NO DEAL, -1 is neither.
+    int pressedButton;
+
+    // The phone only rings when the banker is actually calling.
+    bool phoneRinging;
+} StudioDressing;
+
 // A camera placement. Positions are in metres, the units the .blend files are
 // authored in; the studio converts once on the way into the matrix.
 typedef struct
@@ -90,7 +117,6 @@ typedef struct
     SceneAnim hostIdle;
     SceneAnim showModelIdle;
     SceneAnim phoneRing;
-    SceneAnim buttonPress;
     SceneAnim bankerIdle;
 
     // --- Camera -------------------------------------------------------------
@@ -118,6 +144,8 @@ typedef struct
 
     // Advances every frame; drives every camera's idle drift.
     float orbit;
+
+    StudioDressing dressing;
     bool ready;
 } Studio;
 
@@ -129,6 +157,15 @@ void studio_free(Studio *pStudio);
 
 // Advances animations and the orbit. Call once per frame from a screen update.
 void studio_update(Studio *pStudio);
+
+// Dresses the set from game state. Safe to call every frame; the studio reads
+// it during placement rather than reacting to it, so there is no event to miss
+// and no order to get wrong.
+void studio_set_dressing(Studio *pStudio, const StudioDressing *dressing);
+
+// The dressing a set with no game in progress wears: every case in the grid,
+// nothing highlighted, nothing kept, no phone. This is the menu.
+void studio_dressing_default(StudioDressing *out);
 
 // Chooses which camera is live. Setting the view it already has does nothing,
 // so a screen can call this unconditionally every frame. Changing it starts a
