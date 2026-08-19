@@ -122,6 +122,31 @@ that the frame loop reports its own timing (`perf:` lines in the ROM log), so
 the same measurement can be repeated the moment there is real hardware or an
 `rspq_profile` build to repeat it on.
 
+**Measured per camera, with the game finished (2026-08-19).** The `perf:` line
+now names the camera, which is what makes it worth reading at all: the six
+cameras differ by more than anything else in the game.
+
+| Camera | µs/frame |
+|---|---|
+| C1 wide grid | 16 711 – 16 978 |
+| C2 case reveal | 16 691 – 16 715 |
+| C3 offer table | 16 716 – 16 717 |
+| C4 banker cutaway | 16 646 – 16 715 |
+| C5 player case | 16 711 – 16 782 |
+| C6 menu, before | **18 229 – 18 279** |
+| C6 menu, after | 16 712 – 16 719 |
+
+16 .7 ms is vsync, so every one of those rows means "kept up", not "how much
+headroom". The row that carried information is the menu: it drew the whole
+inventory *and* the value ladder, ran at 55 fps, and was the only camera in the
+game that missed — the front door, on the one screen a player sees first. The
+ladder does not belong there (no game is in progress, so every amount is live)
+and dropping it put the menu back on sixty.
+
+So the honest state of the budget question is unchanged and better bounded:
+nothing here is a hardware number, but the game now measures itself per shot,
+and one shot at 1.5× the others was found and fixed by doing so.
+
 Priorities, which hold regardless of the real number:
 
 1. The 26 cases must share one texture and one recorded display list.
@@ -165,6 +190,15 @@ mapping from inventory to file, where it is not obvious:
 | `CHAR_banker` | `banker`, a billboard with a two-bone sway |
 | `PROP_trash` ×5 | `trash_duck`/`_apple`/`_banana` billboards, `trash_spoon`/`_pencil` extruded, one shared atlas |
 
+**Three assets added since (2026-08-19)**, none of which the inventory
+anticipated:
+
+| Asset | Why |
+|---|---|
+| `case_reveal` | the case with a lid bone, so one case can open without opening all twenty-six |
+| `popburst` | the flash behind a revealed prize: one billboarded cutout quad |
+| `valueslot` | one entry on a value board, drawn twenty-six times; see section 13 |
+
 Two departures from the plan, both deliberate. The host and the show models are
 separate meshes, because a `.t3dm` names its own texture; re-texturing one mesh
 at draw time is possible through Tiny3D's `dynTextureCb` and is not worth it
@@ -187,7 +221,32 @@ Six cameras cover the whole game, and they map onto the presentation views in
 | C6 MENU_ORBIT | menu, high scores, settings | where the host already stands |
 
 C2, C3 and C5 all look at the same corner of the set, so no new geometry is
-needed between them. Hard cuts only — no camera interpolation.
+needed between them.
+
+**Superseded (2026-08-19): not hard cuts.** The original rule was "hard cuts
+only, no camera interpolation", and it did not survive contact with a set that
+had something in it. Two changes:
+
+- **Every cut blends over twelve frames**, about a fifth of a second, eased at
+  both ends. That is short enough to read as a cut with the jarring edge taken
+  off rather than as a camera move, and the game never feels like it is waiting
+  for the camera.
+- **Every camera drifts** while it is held — under a tenth of a metre, two
+  sines a frame. A completely still shot of a still set does not read as
+  restraint, it reads as a crash.
+
+C4 goes further and has a scripted move: it creeps in on the silhouette over
+the length of the offer delay, which is the whole tonal point of the shot and
+the reason the office geometry earns its place.
+
+The counterweight to all of this is that **every timed beat is skippable**. The
+movement exists to give the game a pulse, not to make a player who knows the
+rules sit through it, so a button press ends the reveal, the banker's thinking
+time and the final reveal early.
+
+`studio_camera_set` takes a view, not a position: the studio owns where each
+camera is, how it drifts and when it is blending, and a screen may call it
+every frame.
 
 ## 6. The case-number problem
 
@@ -220,6 +279,20 @@ the RDP's tile origin rather than by touching UVs at all:
 There is no per-instance UV plumbing because there are no per-instance UVs; the
 mesh is identical for every case and only the tile descriptor changes. It is
 verified legible in the emulator at the wide-shot camera.
+
+**Amended (2026-08-19): the cell is a plate, not bare glyphs.** As first built,
+the atlas held white seven-segment strokes one pixel wide on transparency, drawn
+straight onto the light grey of a case. In close-up they were a smudge; at the
+wide shot they were nothing. Each cell is now filled with a dark plate and the
+number drawn on it in gold, which is both how a real case is labelled and the
+only version that survives being twelve texels wide. A filled cell also makes
+bilinear filtering harmless: neighbouring cells bleed the same dark colour
+across a cell edge instead of bleeding each other's digits.
+
+**And the same trick now runs the value boards.** Twenty-six ladder entries are
+one quad drawn twenty-six times, with a tile window choosing the amount and
+`rdpq_set_prim_color` choosing whether it is live, hot or struck off. Two RDP
+commands an entry, fifty-two triangles, one texture. See section 13.
 
 One thing about it is genuinely counter-intuitive and is written down in three
 places for that reason: **the tile origin moves backwards.** The RDP addresses
@@ -306,12 +379,12 @@ the 3D pass draws *behind* the existing 2D HUD.
 | M0 | Pipeline: Blender → `.glb` → `.t3dm` → ROM, Makefile rules, Tiny3D linked | **done** |
 | M1 | One static humanoid beside the 2D menu | **done** |
 | M2 | Studio shell + C6 orbit menu + a few dressing cases | **done, and then some** — the menu draws the entire asset inventory, animated, behind the 2D menu |
-| M3 | C1 over live gameplay: 26 instanced cases + value boards. **Check number legibility on hardware.** | the 26 cases, their numbers and the value boards are built and drawn; what remains is wiring them to game state and the hardware check |
-| M4 | C2 reveal shot | |
-| M5 | C3 table, phone, buttons, host | |
-| M6 | C4 banker cutaway — cheapest remaining, biggest tonal payoff; pull earlier if wanted | |
-| M7 | C5 prizes: cash stacks and trash props | |
-| M8 | Polish: pressed buttons, ringing phone, lighting | |
+| M3 | C1 over live gameplay: 26 instanced cases + value boards | **done** — the board is the game; the hardware legibility check is still open |
+| M4 | C2 reveal shot | **done, and then some** — the case opens on a lid bone, an assistant works it, the prize rises out behind a flash |
+| M5 | C3 table, phone, buttons, host | **done** — with the player's own case on the table beside them |
+| M6 | C4 banker cutaway | **done** — it plays over the offer delay that already existed, and cost no new game state at all |
+| M7 | C5 prizes: cash stacks and trash props | **done** — the same reveal machinery, at the table, for the ending |
+| M8 | Polish: pressed buttons, ringing phone, lighting | **done** except lighting — plus a lower third, a prize board on a button, and per-camera frame timing |
 
 Measure with `rspq_profile` at M3, the first frame with a real scene in it. The
 frame loop already reports its own timing to the ROM log every two seconds, so
@@ -320,9 +393,15 @@ time from RDP time when that number is bad.
 
 M2 deliberately overshot. The goal was an end-to-end authoring pipeline that an
 artist can work in without touching the build, and the only honest test of that
-is to push every asset in the inventory through it at once. Nothing here is
-wired to the rules yet, by design: the set is dressed identically whether a
-game is in progress or not.
+is to push every asset in the inventory through it at once.
+
+**M3–M8 landed together (2026-08-19).** The game is played on the set: the 26
+cases are the board, the cameras follow the beat, cases open in 3D, the banker
+calls, and the results are read over the player's own case lying open on the
+table. Three assets were added that the inventory in section 4 did not
+anticipate — `case_reveal`, `popburst` and `valueslot` — and each is explained
+where it is used. What is left is not another milestone but the two hardware
+questions in section 10, and a lighting pass.
 
 ## 9. Layout and conventions
 
@@ -345,7 +424,7 @@ tools/
   blender_costume.py             paints a character texture from the mesh
   gen_model_textures.py          the placeholder PNGs
 src/scene/scene.c    Tiny3D wrapper; screens never call t3d directly
-src/scene/studio.c   the set: every asset, loaded once and placed once
+src/scene/studio.c   the set: every asset, its six cameras, and StudioDressing
 docs/
 ```
 
@@ -363,9 +442,10 @@ docs/
 
 ## 10. Open questions
 
-1. What is the real triangle budget? (M3, `rspq_profile`.) Still open. The menu
-   scene is 1651 triangles and runs at 60 fps under an emulator that cannot
-   answer this.
+1. What is the real triangle budget? (`rspq_profile`, or hardware.) Still open,
+   but now measured per camera and bounded on one side: see the table in
+   section 3. Every shot in the finished game holds vsync under ares, and the
+   one that did not was found by measuring rather than by looking.
 2. Do two-digit case numbers read at 24 px on a CRT? (M3, hardware.) Still
    open, and now the only thing standing between the number atlas and being
    finished — it is legible in the emulator.
@@ -383,8 +463,19 @@ docs/
    rig is 31 joints against a 32 limit, which is uncomfortably close, and the
    first thing to do if a fourth character ever needs one is to strip the six
    `_twist_01` bones.
-6. **New:** does anything actually want `case_open`'s lid on a bone rather than
-   as a second model? Two files is simpler today and costs one extra `.t3dm`.
+6. ~~Does anything actually want `case_open`'s lid on a bone rather than as a
+   second model?~~ **Answered: yes, and it is a third model.** `case_reveal` is
+   the case with a lid bone, and it exists separately from `case_closed`
+   because a Tiny3D pose lives in the model's skeleton and every copy shares
+   it — animating `case_closed` opens all twenty-six at once. `case_open`, the
+   flat one, is now menu dressing only.
+7. **New:** the lighting pass. Everything is lit by one fixed key and a lot of
+   ambient, set in `scene_frame_begin` and never touched since. A game show set
+   is the most theatrically lit room there is, and the banker cutaway already
+   shows what a second, differently-placed light would buy.
+8. **New:** the deprecated input API. `screen_playing_board_input` now calls
+   `get_keys_pressed` as well as taking `get_keys_down`, so the held-button
+   path has joined the list of things a `joypad_*` migration has to move.
 
 ## 11. What running it actually showed (2026-08-19)
 
@@ -465,3 +556,55 @@ reports its own frame time every two seconds. Between them they answer "did it
 load" and "is it slow" without a build cycle, which leaves only "is it drawn
 where I think" — and that one is answered by a screenshot with the 2D menu
 temporarily switched off.
+
+## 13. What building the game on the set showed (2026-08-19)
+
+Sections 11 and 12 were about getting pixels on screen. This one is about the
+gap between a set that is dressed and a game that is played on it, which turned
+out to be where most of the real work was.
+
+**A rigged model has one pose, and every copy of it shares that pose.** This is
+the single fact that shaped the most decisions here. It is why `case_reveal` is
+a separate model from `case_closed` rather than an animation on it; why only one
+assistant is drawn during a reveal instead of both; and why a pressed deal
+button is an offset on its matrix rather than the dome's `Press` action, which
+would press both buttons at once. Any time the answer looked like "animate one
+of them", the answer was actually "draw a different model, or move the matrix".
+
+**Scrubbing an animation to a fraction of its length crashes.** It is a
+tempting idea for a beat whose length the game already knows — the lid should
+be exactly as far open as the reveal is far through — and it cost an
+exception dump. `t3d_anim_set_time` only moves the clock; making it evaluate
+the pose means `t3d_anim_update`, which walks the keyframe stream and divides
+by the gap between the two keyframes it lands between. Seek near the end of a
+clip and that gap is zero: floating-point divide by zero, blank screen. Play
+one-shots normally and rewind them.
+
+**An atlas anchor is the largest offset, not the last cell.** Section 6's rule
+that a tile window moves backwards is right, and the value board found the
+sharper version of it. With twenty-three cells in two columns, the last cell in
+reading order is in the *left* column — and a window anchored there cannot
+reach anything in the right column. The anchor has to be the cell with the
+largest offset in both axes, which here is the spare twenty-fourth.
+
+**A set that outlives its screens keeps its dressing.** Loading the studio once
+into `State` is right — it stops a screen change reloading twenty models — but
+it means the menu inherited whatever the last game left behind, which after a
+finished game is a board with no cases on it. Every screen that shows the set
+now resets the dressing. This is the general hazard of moving state up a level,
+and there was no compile error and no assertion, only a wrong-looking menu.
+
+**Geometry and UI have to agree about which way is up.** The case grid was
+numbered from the bottom row and its short row was centred, while the cursor's
+own 4×7 grid numbers from the top and left-aligns. Both were internally
+consistent and the result was a D-pad that went somewhere other than where it
+pointed — reported by a player, not by a test, because nothing in either half
+was wrong on its own.
+
+**One shared interface is what kept the rules out of the renderer.** Everything
+the set knows about the game arrives through `StudioDressing`: a plain value,
+no pointers, filled from a `NoDealGame` once a frame and read during placement
+rather than reacted to. Nothing under `src/scene/` includes `src/logic/`, and
+adding a way for the set to react to the game means adding a field rather than
+an include. It is also why there is no event to miss and no ordering to get
+wrong when a beat is skipped.

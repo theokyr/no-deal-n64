@@ -64,6 +64,7 @@ f3d.apply(bpy.data.materials["MyMaterial"], texture="mytexture.png")
 | `shaded=False` | ignore lighting, for backdrops |
 | `cull_back=False` | draw both sides, for flat pieces |
 | `prim_color=(r, g, b, a)` | flat tint with no texture |
+| `combiner=f3d.COMBINER_TEX_PRIM` | texture × primitive colour, so the C side can tint each copy at draw time |
 
 There is no alpha *blending*, only alpha *testing*: a texel is opaque or it is
 gone. The N64 does not sort triangles, so real transparency self-overlaps.
@@ -80,7 +81,7 @@ The `.png` is read by the converter to learn the texture's size, which is what
 scales the UVs. **Renaming a PNG without updating the material's `f3d_mat`
 silently collapses every UV**, and the model renders as one flat colour.
 
-### 3. Anything that moves needs an armature
+### 3. Anything that moves needs an armature, and one pose per model
 
 The converter reads glTF animation channels that target a **bone**, and
 silently drops every other kind. An object-level keyframe — moving the phone
@@ -99,6 +100,13 @@ weighted to exactly one bone at weight 1.0:
 - **Thirty-two bones maximum.** The humanoids use thirty-one.
 - A single-keyframe action has zero duration and is dropped. The resting state
   of a prop is its rest pose, not an "Idle" action.
+- **The pose belongs to the model, not to the copy.** Every instance of a model
+  shares one skeleton, so twenty-six cases drawn from one mesh cannot open one
+  at a time. That is why `case_reveal` is a separate file from `case_closed`,
+  why only one show model is drawn during a reveal, and why a pressed deal
+  button is an offset on its matrix rather than the dome's `Press` action. If
+  you want one of several copies to move, you need a second model or a moved
+  matrix.
 
 ### 4. Size and position
 
@@ -113,6 +121,27 @@ single most common source of a camera placed inside a model.
 
 Objects keep their transform: place a model where it should be relative to its
 own origin, and the C code positions that origin in the set.
+
+## Fonts
+
+Three, none of them interchangeable, all in `assets/` and converted by the
+Makefile:
+
+| File | Face | Converted as | For |
+|---|---|---|---|
+| `display.font64` | Anton | `--size 28 --outline 1` | headings and the logo |
+| `ui.font64` | Pixel Operator Bold | `--size 16 --monochrome` | everything the player reads |
+| `small.font64` | Pixel Operator 8 | `--size 8 --monochrome` | the prize board's twenty-six rows |
+
+The two Pixel Operator faces are raster fonts drawn on a pixel grid. Convert
+them at any size other than the one they were drawn for, or without
+`--monochrome`, and they turn to grey mush — the antialiasing has nothing to
+smooth. Anton is an outline face and is the only one that should be scaled.
+
+`src/fonts.h` maps the three to ids and names the four styles (`^00` white,
+`^01` highlight, `^02` dim, `^03` money). Styles are per font in rdpq, so
+`game_register_font` applies the same palette to each face; a style added to one
+and not the others silently draws in whatever ran last.
 
 ## Triangle counts
 
@@ -139,6 +168,10 @@ here is what the current set costs, and the menu draws all of it at once:
 
 **1651 triangles** in total. The two characters are three quarters of that.
 
+Three models have been added since and are not in that count: `case_reveal`
+(26 triangles, one copy, only during a reveal), `popburst` (2, one copy, and
+only for about a second) and `valueslot` (2, twenty-six copies during a game).
+
 That number holds sixty frames a second under `ares`, which is worth exactly
 what it costs: ares renders the RDP with paraLLEl-RDP and runs an RSP
 interpreter, so it is not a timing reference for real hardware. The real
@@ -149,6 +182,26 @@ so every face costs fifty-two triangles across the grid. It is a five-sided box
 — no bottom, because no camera looks under one.
 
 ## Two things that are cleverer than they look
+
+### Value board entries
+
+The same idea again, with a colour on top. Every entry on both value boards is
+the same quad and the same texture; a tile window picks which amount it shows
+and `rdpq_set_prim_color` picks whether it is live, hot or struck off. Twenty-six
+entries cost fifty-two triangles and two RDP commands each.
+
+**The anchor cell is the one at the largest offset, not the last one used.** The
+ladder is twenty-three cells in two columns, so the last cell in reading order
+is in the *left* column — and because a window can only move backwards, an
+anchor there cannot reach anything to its right. The quad is authored on the
+spare twenty-fourth cell in the bottom right instead.
+
+The glyphs are 3×5 and are not meant to be read. The point is that the board
+carries the real amounts rather than a texture of plausible ones, that the
+width of an entry gives away its order of magnitude, and that its colour says
+how much of each half of the board is left. `tools/gen_model_textures.py` draws
+them, using the same abbreviation `money_format_short` produces, and the two
+have to keep agreeing.
 
 ### Case numbers
 
@@ -203,8 +256,15 @@ In rough order of likelihood:
    fine for opaque ones — so it looks like a transparency problem.
 5. **An animation channel targets an object rather than a bone.** Converts
    cleanly, animates nothing.
+6. **You animated one copy of a model.** There is no such thing: the pose lives
+   in the model, so all of them moved, or the one you meant did not.
 
 The ROM prints what it loaded. `tools/emu/n64emu.py` boots it headlessly and
 captures that as `rom.log`, one line per model with its instance count, whether
 it is rigged, and how many animations came with it — plus a frame-rate report
-every two seconds. Read that before reasoning about why something is missing.
+every two seconds naming the camera it was measured on. Read that before
+reasoning about why something is missing.
+
+The C buttons on the menu walk all six cameras and hide the 2D menu while they
+do, which is how a framing gets checked without playing far enough into a game
+to trigger it.

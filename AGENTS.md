@@ -272,6 +272,21 @@ have.
 - **The C buttons on the menu walk all six cameras** and hide the 2D menu while
   they do. Framing a camera otherwise means playing far enough into a game to
   trigger it.
+- **A pose belongs to a model, not to a copy of it.** Every instance shares one
+  skeleton, so one of twenty-six cases cannot open on its own. Wanting one copy
+  of something to move means a second model (`case_reveal` beside
+  `case_closed`) or a moved matrix (a pressed deal button), never an animation.
+- **Do not scrub an animation to a fraction of its length.** It is the obvious
+  way to tie a lid to a beat whose length the game knows, and it crashes:
+  `t3d_anim_set_time` only moves the clock, and making it evaluate the pose
+  means `t3d_anim_update`, which divides by the gap between the keyframes it
+  lands between. Near the end of a clip that gap is zero — a floating-point
+  divide-by-zero exception and a blank screen. `scene_anim_rewind` and normal
+  playback is the supported path.
+- **An atlas anchor is the cell at the largest offset, not the last one used.**
+  The sharper version of the backwards-window rule, found by the value board:
+  with twenty-three cells in two columns the last cell in reading order is in
+  the *left* column, and a window anchored there cannot reach the right one.
 - **rdpq cannot see t3d's triangles.** t3d feeds the RDP from the RSP, so rdpq's
   state tracker does not know the RDP is busy and will not insert its usual
   syncs. `scene_begin_2d()` issues `rdpq_sync_pipe()`/`rdpq_sync_tile()` before
