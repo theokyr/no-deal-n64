@@ -118,6 +118,10 @@ void screen_menu_onCheckPressedUp(ScreenMenuState *pScreenState, struct controll
 {
     if (keys.c[0].up)
     {
+        // A list cursor is pitched a little above the grid's, so the two menus
+        // are distinguishable with your eyes shut. Same twenty-millisecond
+        // sample; nothing else differs.
+        sound_play_at(SoundFx_Tick, 1.14f, 0.85f);
         if (pScreenState->cursorPosition <= pScreenState->cursorPositionMin)
         {
             pScreenState->cursorPosition = pScreenState->cursorPositionMax; // jump to bottom
@@ -131,6 +135,7 @@ void screen_menu_onCheckPressedDown(ScreenMenuState *pScreenState, struct contro
 {
     if (keys.c[0].down)
     {
+        sound_play_at(SoundFx_Tick, 1.14f, 0.85f);
         if (pScreenState->cursorPosition >= pScreenState->cursorPositionMax)
         {
             pScreenState->cursorPosition = pScreenState->cursorPositionMin; // return to start
@@ -144,6 +149,7 @@ void screen_menu_onCheckPressedA(ScreenMenuState *pScreenState, struct controlle
 {
     if (keys.c[0].A)
     {
+        sound_play(SoundFx_Blip);
         switch (pScreenState->cursorPosition)
         {
         case 0:

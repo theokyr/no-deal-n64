@@ -77,6 +77,10 @@ void game_init()
     // instrument bank outlives every screen, and reloading it on a screen
     // change would throw away a few hundred kilobytes of streaming setup.
     sound_init();
+    // Studio tone, from boot until the console is switched off. A game show is
+    // filmed in a room with people in it, and the silence between cues is the
+    // thing that most gives away that this one is not.
+    sound_loop(SoundLoop_Room, true);
 
     state = state_create();
 }

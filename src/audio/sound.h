@@ -73,6 +73,34 @@ typedef enum
     SoundSting_Count
 } SoundSting;
 
+// One-shot sound effects. Twelve samples cover about thirty cues because pitch
+// does the work extra recordings would: the same click is a cursor moving, a
+// menu confirming and a board sliding, three semitones apart.
+typedef enum
+{
+    SoundFx_None = 0,
+    SoundFx_Tick,       // cursor
+    SoundFx_Blip,       // confirm, tentative pick
+    SoundFx_Thunk,      // back, cancel
+    SoundFx_Latch,      // a case unlatched, a button pressed
+    SoundFx_Hinge,      // a lid falling open
+    SoundFx_Pop,        // the prize emerging
+    SoundFx_Strike,     // a value struck off the board
+    SoundFx_Gasp,       // the crowd, badly
+    SoundFx_Cheer,      // the crowd, well
+    SoundFx_Count
+} SoundFx;
+
+// Sounds that are true for a while rather than events. These get a channel each
+// and are driven by level -- start them when the condition becomes true, stop
+// them the first frame it is not.
+typedef enum
+{
+    SoundLoop_Room = 0, // studio tone, running from boot
+    SoundLoop_Ring,     // the banker's telephone
+    SoundLoop_Count
+} SoundLoop;
+
 // Brings up the AI, the mixer, the instrument bank and the sequences. Safe to
 // call when the assets are missing: everything below then does nothing, and the
 // game runs silently rather than not at all.
@@ -108,6 +136,18 @@ SoundSting sound_reveal_sting(int prizeValue, bool trash);
 // flag cannot answer it: taking the deal is not losing, and keeping a case that
 // held a rubber duck is not winning.
 SoundSting sound_ending_sting(int amount);
+
+// Plays a one-shot at its natural pitch and full volume.
+void sound_play(SoundFx fx);
+
+// The same, pitched and levelled. `pitch` multiplies the sample's own rate, so
+// 2.0 is an octave up and 0.5 an octave down; `volume` is 0..1. This is the
+// whole reason the bank is twelve samples and not thirty.
+void sound_play_at(SoundFx fx, float pitch, float volume);
+
+// Starts or stops a looping sound. Idempotent, so it can be called every frame
+// from whatever already knows whether the condition holds.
+void sound_loop(SoundLoop which, bool on);
 
 // False when the bank or the sequences did not load.
 bool sound_available(void);

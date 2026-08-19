@@ -1,5 +1,6 @@
 #include "screen_settings.h"
 #include "../game.h"
+#include "../audio/sound.h"
 #include "../screens/screen.h"
 #include <rdpq.h>
 #include "../fonts.h"
@@ -91,6 +92,7 @@ void screen_settings_input(ScreenSettingsState *pScreenState, struct controller_
 
     if (keys.c[0].B)
     {
+        sound_play_at(SoundFx_Thunk, 1.0f, 0.9f);
         game_change_screen(ScreenMenu);
         return;
     }

@@ -49,6 +49,43 @@ static const char *const stingCues[SoundSting_Count] = {
 // audioplayer uses this figure; it costs sample-buffer RAM per voice.
 #define MUSIC_VOICE_MAX_HZ 96000
 
+// The one-shot bank.
+//
+// Everything streams, which is not the choice frame time would make. Preloading
+// (WAV64_STREAMING_NONE) avoids the per-voice DMA that makes SF64 expensive --
+// see docs/v2-audio.md section 10 -- and was what this did first. It asserts:
+// libdragon's preload path invalidates a cache line range and requires both
+// address and length to be sixteen-byte aligned (wav64.c:246, asserting in
+// data_cache_hit_invalidate), and the buffer length follows from the sample
+// count, so an arbitrary recording fails.
+//
+// Our own samples could be padded to suit. A replacement dropped into
+// assets/sfx/ by somebody who has never read this comment could not, and it
+// would fail as a boot-time assertion in an unrelated file rather than as
+// anything about their WAV. Streaming costs microseconds; that costs an
+// afternoon.
+static const char *const effects[SoundFx_Count] = {
+    [SoundFx_None] = NULL,
+    [SoundFx_Tick] = "rom:/tick.wav64",
+    [SoundFx_Blip] = "rom:/blip.wav64",
+    [SoundFx_Thunk] = "rom:/thunk.wav64",
+    [SoundFx_Latch] = "rom:/latch.wav64",
+    [SoundFx_Hinge] = "rom:/hinge.wav64",
+    [SoundFx_Pop] = "rom:/pop.wav64",
+    [SoundFx_Strike] = "rom:/strike.wav64",
+    [SoundFx_Gasp] = "rom:/gasp.wav64",
+    [SoundFx_Cheer] = "rom:/cheer.wav64",
+};
+
+static const struct
+{
+    const char *path;
+    int channel;
+} loops[SoundLoop_Count] = {
+    [SoundLoop_Room] = {"rom:/room.wav64", SOUND_CH_ROOM},
+    [SoundLoop_Ring] = {"rom:/ring.wav64", SOUND_CH_RING},
+};
+
 typedef struct
 {
     sf64_bank_t *bank;
@@ -74,6 +111,11 @@ typedef struct
     // and keeping eleven stings resident to avoid it would buy nothing.
     mid64player_t *music;
     mid64player_t *sting;
+
+    wav64_t *effect[SoundFx_Count];
+    wav64_t *loop[SoundLoop_Count];
+    bool looping[SoundLoop_Count];
+    int nextEffectChannel;
 
     SoundMusic cue;
     SoundMusic afterWarmup;
@@ -174,6 +216,21 @@ void sound_init(void)
         mixer_ch_set_limits(channel, 0, MUSIC_VOICE_MAX_HZ, 0);
     }
 
+    for (int fx = SoundFx_None + 1; fx < SoundFx_Count; ++fx)
+    {
+        if (!effects[fx]) continue;
+        sound.effect[fx] = wav64_load(effects[fx], NULL);
+        if (!sound.effect[fx]) debugf("sound: missing %s\n", effects[fx]);
+    }
+
+    for (int id = 0; id < SoundLoop_Count; ++id)
+    {
+        sound.loop[id] = wav64_load(loops[id].path, NULL);
+        if (!sound.loop[id]) debugf("sound: missing %s\n", loops[id].path);
+        else wav64_set_loop(sound.loop[id], true);
+    }
+
+    sound.nextEffectChannel = SOUND_SFX_FIRST;
     sound.ready = true;
 
     heap_stats_t after;
@@ -181,9 +238,9 @@ void sound_init(void)
     // The requested rate and the achieved one are not the same number. The AI
     // divides the video clock, so it can only land on certain frequencies, and
     // an emulator paced by its own audio device cares about the difference.
-    debugf("sound: ready, %d bytes of RDRAM, %d voices, AI %d Hz, warmup %lu ms\n",
-           after.used - before.used, SOUND_MUSIC_VOICES, audio_get_frequency(),
-           sound.warmup ? mid64player_get_duration_ms(sound.warmup) : 0);
+    debugf("sound: ready, %d bytes of RDRAM, %d music voices, %d sfx, AI %d Hz\n",
+           after.used - before.used, SOUND_MUSIC_VOICES, SOUND_SFX_VOICES,
+           audio_get_frequency());
 }
 
 void sound_close(void)
@@ -193,6 +250,14 @@ void sound_close(void)
     sound_close_player(&sound.music);
     sound_close_player(&sound.sting);
     if (sound.shortCues) sf64_synth_close(sound.shortCues);
+    for (int fx = 0; fx < SoundFx_Count; ++fx)
+    {
+        if (sound.effect[fx]) wav64_close(sound.effect[fx]);
+    }
+    for (int id = 0; id < SoundLoop_Count; ++id)
+    {
+        if (sound.loop[id]) wav64_close(sound.loop[id]);
+    }
     if (sound.musicSynth) sf64_synth_close(sound.musicSynth);
     if (sound.bank) sf64_close(sound.bank);
     mixer_close();
@@ -297,6 +362,63 @@ void sound_update(void)
         sound_play_music(sound.afterWarmup);
         sound.afterWarmup = SoundMusic_None;
     }
+}
+
+void sound_play(SoundFx fx)
+{
+    sound_play_at(fx, 1.0f, 1.0f);
+}
+
+void sound_play_at(SoundFx fx, float pitch, float volume)
+{
+    if (!sound.ready) return;
+    if (fx <= SoundFx_None || fx >= SoundFx_Count) return;
+    wav64_t *wave = sound.effect[fx];
+    if (!wave) return;
+
+    // Round-robin, skipping channels still sounding, and falling back to the
+    // oldest if they all are. Effects are the cheapest thing in the mix to lose
+    // -- MIXER_PRIORITY_SFX is 64 against the music's 192 -- so cutting one
+    // short is the correct failure and needs no cleverness.
+    int channel = -1;
+    for (int attempt = 0; attempt < SOUND_SFX_VOICES; ++attempt)
+    {
+        const int candidate = SOUND_SFX_FIRST
+                              + (sound.nextEffectChannel - SOUND_SFX_FIRST + attempt)
+                                    % SOUND_SFX_VOICES;
+        if (!mixer_ch_playing(candidate))
+        {
+            channel = candidate;
+            break;
+        }
+    }
+    if (channel < 0) channel = sound.nextEffectChannel;
+    sound.nextEffectChannel = SOUND_SFX_FIRST
+                              + (channel - SOUND_SFX_FIRST + 1) % SOUND_SFX_VOICES;
+
+    wav64_play(wave, channel);
+    // After wav64_play, never before: playing sets the channel's rate from the
+    // waveform and would overwrite anything set earlier.
+    if (pitch > 0.0f && pitch != 1.0f)
+    {
+        mixer_ch_set_freq(channel, wave->wave.frequency * pitch);
+    }
+    if (volume < 1.0f)
+    {
+        mixer_ch_set_vol(channel, volume, volume);
+    }
+}
+
+void sound_loop(SoundLoop which, bool on)
+{
+    if (!sound.ready) return;
+    if (which < 0 || which >= SoundLoop_Count) return;
+    if (sound.looping[which] == on) return;
+    if (!sound.loop[which]) return;
+
+    sound.looping[which] = on;
+    if (on) wav64_play(sound.loop[which], loops[which].channel);
+    else mixer_ch_stop(loops[which].channel);
 }
 
 void sound_pump(void)

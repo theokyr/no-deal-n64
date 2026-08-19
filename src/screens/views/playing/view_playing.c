@@ -1,4 +1,5 @@
 #include "view_playing.h"
+#include "../../../audio/sound.h"
 #include <rdpq.h>
 #include "../../../fonts.h"
 #include "../../../rendering.h"
@@ -49,6 +50,17 @@ void view_playing_input(ScreenPlayingState *pScreenState, struct controller_data
         if (nodeal_open_box(&pScreenState->game, pScreenState->cursorCell))
         {
             pScreenState->revealedBoxIndex = pScreenState->cursorCell;
+            // The latch, not the lid: this is the moment the case is unlocked.
+            // The hinge follows a frame later, when the reveal beat starts and
+            // the camera is in on it.
+            sound_play(SoundFx_Latch);
+        }
+        else
+        {
+            // A rejected action had no sound at all, because neither call site
+            // had an else branch to hang one on -- and silence there reads as a
+            // dropped input rather than as a refusal.
+            sound_play_at(SoundFx_Thunk, 0.7f, 0.7f);
         }
     }
 }

@@ -91,6 +91,9 @@ static void screen_playing_change_view(ScreenPlayingState *pScreenState, Playing
         break;
     case View_BoxReveal:
         pScreenState->boxRevealDelay = BOX_REVEAL_DELAY_FRAMES;
+        // The lid, then the crowd, then the sting. The hinge is one sample
+        // played slightly low so a case sounds heavier than a menu.
+        sound_play_at(SoundFx_Hinge, 0.92f, 0.9f);
         // The prize is known before the lid moves, which is what lets the
         // sting land with the flash rather than after it.
         {
@@ -98,7 +101,21 @@ static void screen_playing_change_view(ScreenPlayingState *pScreenState, Playing
             if (slot >= 0 && slot < NUM_BOXES)
             {
                 const NoDealBox *box = &pScreenState->game.boxes[slot];
-                sound_sting(sound_reveal_sting(box->prizeValue, box->trashName != NULL));
+                const SoundSting sting =
+                    sound_reveal_sting(box->prizeValue, box->trashName != NULL);
+                sound_sting(sting);
+                // The crowd agrees with the sting, which is the inverted one:
+                // a big number leaving the board is what makes them gasp.
+                if (sting == SoundSting_RevealBad || sting == SoundSting_RevealDisaster)
+                {
+                    sound_play_at(SoundFx_Gasp,
+                                  sting == SoundSting_RevealDisaster ? 0.94f : 1.0f, 0.85f);
+                }
+                else if (sting == SoundSting_RevealGood)
+                {
+                    sound_play_at(SoundFx_Cheer, 1.04f, 0.7f);
+                }
+                sound_play_at(SoundFx_Strike, 1.0f, 0.55f);
             }
         }
         break;
@@ -132,6 +149,8 @@ static void screen_playing_change_view(ScreenPlayingState *pScreenState, Playing
 
         sound_music(SoundMusic_None);
         sound_sting(sound_ending_sting(take));
+        sound_play_at(SoundFx_Cheer, take >= 10000 ? 1.0f : 0.82f,
+                      take >= 10000 ? 0.95f : 0.5f);
         break;
     }
     }
@@ -357,6 +376,13 @@ static void screen_playing_dress(ScreenPlayingState *pScreenState, Studio *studi
     dressing.pressedButton = pScreenState->pressedButton;
     dressing.phoneRinging = (pScreenState->view == View_BankerOffer) &&
                             (pScreenState->bankerOfferDelay > 0);
+
+    // The one cue in the game that is a level rather than an event, and it is
+    // driven from the same flag the set uses to animate the handset -- so the
+    // ring cannot outlive the shot, including when the player skips it. Making
+    // it an event would mean finding every way the beat can end; this way there
+    // is nothing to miss.
+    sound_loop(SoundLoop_Ring, dressing.phoneRinging);
 
     // What leans out of the wall: the case the cursor is on while the player is
     // choosing, and the case being opened while the camera is in on it. On an
@@ -591,6 +617,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
             if (nodeal_choose_player_box(&pScreenState->game, pScreenState->pendingBoxIndex))
             {
                 sound_sting(SoundSting_Commit);
+                sound_play_at(SoundFx_Cheer, 1.0f, 0.6f);
                 screen_playing_follow_game(pScreenState);
             }
         }
@@ -643,6 +670,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
             {
                 screen_playing_press_button(pScreenState, 1);
                 sound_sting(SoundSting_NoDeal);
+                sound_play_at(SoundFx_Latch, 0.8f, 0.9f);
                 if (nodeal_reject_deal(&pScreenState->game))
                 {
                     pScreenState->noDealConfirmNeeded = false;
@@ -658,6 +686,7 @@ void screen_playing_input(ScreenPlayingState *pScreenState, struct controller_da
         {
             screen_playing_press_button(pScreenState, 0);
             sound_sting(SoundSting_Deal);
+            sound_play_at(SoundFx_Latch, 0.8f, 0.9f);
             if (nodeal_accept_deal(&pScreenState->game))
             {
                 // Taking the deal skips the reveal of the player's own case.

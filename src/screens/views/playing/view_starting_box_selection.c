@@ -1,4 +1,5 @@
 #include "view_starting_box_selection.h"
+#include "../../../audio/sound.h"
 #include <rdpq.h>
 #include "../../../fonts.h"
 #include "../../../game.h"
@@ -50,6 +51,15 @@ void view_boxes_move_cursor(ScreenPlayingState *pScreenState, struct controller_
     else if (keys.c[0].left)  cell = grid_move_cursor_masked(&layout, cell, NUM_BOXES, GridMove_Left, selectable);
     else if (keys.c[0].right) cell = grid_move_cursor_masked(&layout, cell, NUM_BOXES, GridMove_Right, selectable);
 
+    // Only when it actually moved. grid_move_cursor_masked returns the index
+    // unchanged when the cursor is already on the only selectable cell, which
+    // happens near the end of a game -- and a cursor sound hung off the button
+    // press rather than the result fires on a dead input every time.
+    if (cell != pScreenState->cursorCell)
+    {
+        sound_play(SoundFx_Tick);
+    }
+
     pScreenState->cursorCell = cell;
 }
 
@@ -79,5 +89,6 @@ void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct 
     if (keys.c[0].A)
     {
         pScreenState->pendingBoxIndex = pScreenState->cursorCell;
+        sound_play_at(SoundFx_Blip, 0.92f, 0.9f);
     }
 }
