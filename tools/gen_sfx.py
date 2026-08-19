@@ -254,11 +254,32 @@ def sfx_applause():
     return wash
 
 
+# Each effect, and how loud it should be relative to a full-scale transient.
+#
+# Normalising everything to the same peak is wrong, and wrong in a way that is
+# inaudible until it plays on a television: a transient at full scale is a
+# click, while four seconds of noise at full scale looping from boot is a wall
+# of static that drowns the game. Level belongs in the asset rather than in the
+# mix, so that what a sound *is* can be judged by looking at it.
+#
+# The rule of thumb these follow: something you are meant to notice sits near
+# the top, something you are meant to feel sits far below it, and room tone
+# sits where you would not notice its absence for several seconds.
 BANK = {
-    "tick": sfx_tick, "blip": sfx_blip, "thunk": sfx_thunk, "latch": sfx_latch,
-    "hinge": sfx_hinge, "pop": sfx_pop, "strike": sfx_strike, "ring": sfx_ring,
-    "room": sfx_room, "gasp": sfx_gasp, "cheer": sfx_cheer,
-    "applause": sfx_applause,
+    "tick":     (sfx_tick, 0.80),
+    "blip":     (sfx_blip, 0.85),
+    "thunk":    (sfx_thunk, 0.85),
+    "latch":    (sfx_latch, 0.90),
+    "hinge":    (sfx_hinge, 0.55),
+    "pop":      (sfx_pop, 0.85),
+    "strike":   (sfx_strike, 0.70),
+    "ring":     (sfx_ring, 0.55),
+    "gasp":     (sfx_gasp, 0.40),
+    "cheer":    (sfx_cheer, 0.40),
+    "applause": (sfx_applause, 0.30),
+    # A crowd that is not reacting. Two orders of magnitude below a click, and
+    # still the only sound in the game that never stops.
+    "room":     (sfx_room, 0.035),
 }
 
 # VADPCM stores sixteen samples in nine bytes at the default four bits, so a
@@ -277,12 +298,16 @@ def main():
     for name in (args.only or sorted(BANK)):
         if name not in BANK:
             raise SystemExit(f"no such effect: {name} (have {', '.join(sorted(BANK))})")
-        samples = fade_edges(normalise(BANK[name]()))
+        generate, level = BANK[name]
+        samples = fade_edges(normalise(generate(), peak=0.94 * level))
         path = os.path.join(args.out, name + ".wav")
         write_wav(path, samples)
         rom = len(samples) * VADPCM_BYTES_PER_SAMPLE
         total += rom
-        print(f"  {name:<10} {len(samples) / RATE:5.2f}s  {rom / 1024:6.1f} KB in ROM")
+        rms = math.sqrt(sum(v * v for v in samples) / max(1, len(samples)))
+        print(f"  {name:<10} {len(samples) / RATE:5.2f}s  {rom / 1024:6.1f} KB in ROM  "
+              f"peak {20 * math.log10(max(abs(v) for v in samples) + 1e-9):6.1f} dB  "
+              f"rms {20 * math.log10(rms + 1e-9):6.1f} dB")
     print(f"  {'total':<10} {'':5}   {total / 1024:6.1f} KB")
 
 

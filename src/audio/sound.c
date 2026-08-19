@@ -105,12 +105,14 @@ typedef struct
     sf64_synth_t *musicSynth;  // whatever long cue is running
     sf64_synth_t *shortCues;  // one-shot musical cues: the warmup, and stings
 
-    mid64player_t *warmup;
-    // One slot each, reloaded on demand. The files are hundreds of bytes and
-    // the bank they play through is already open, so loading one is cheap --
-    // and keeping eleven stings resident to avoid it would buy nothing.
-    mid64player_t *music;
-    mid64player_t *sting;
+    // One player per synth, and that is an invariant rather than a convenience.
+    // Two sequences on one synth is the race that asserts `clock went
+    // backwards`, so `cue` is the ONLY player ever attached to `shortCues` --
+    // the menu warmup and every sting share it, and whichever wants it next
+    // closes it first. Keeping them in separate fields is what let a sting
+    // survive into the menu warmup and crash the game after a deal.
+    mid64player_t *music;   // on musicSynth
+    mid64player_t *cue;     // on shortCues: the warmup, or a sting
 
     wav64_t *effect[SoundFx_Count];
     wav64_t *loop[SoundLoop_Count];
@@ -156,9 +158,30 @@ static void sound_close_player(mid64player_t **player)
     }
 }
 
+// Everything that wants the shortCues synth goes through here, so there is
+// exactly one place that can get the ordering wrong.
+static mid64player_t *sound_play_cue(const char *path, bool loop)
+{
+    sound_close_player(&sound.cue);
+    if (!path) return NULL;
+
+    sound.cue = mid64player_load(path);
+    if (!sound.cue)
+    {
+        debugf("sound: missing %s\n", path);
+        return NULL;
+    }
+    mid64player_set_loop(sound.cue, loop);
+    mid64player_play(sound.cue, sf64_synth_midi_target(sound.shortCues));
+    return sound.cue;
+}
+
 static void sound_stop_music(void)
 {
-    sound_close_player(&sound.warmup);
+    // Deliberately does not touch the cue player. A sting fired on the way into
+    // a view -- the commit sting, say, immediately before the board bed starts
+    // -- would otherwise be cut off by the music change it triggered. The cue
+    // slot is freed by whatever needs the synth next, not by this.
     sound_close_player(&sound.music);
     sound.handoff = 0;
     sound.afterWarmup = SoundMusic_None;
@@ -250,9 +273,8 @@ void sound_init(void)
 void sound_close(void)
 {
     sound_stop_music();
-    sound_close_player(&sound.warmup);
+    sound_close_player(&sound.cue);
     sound_close_player(&sound.music);
-    sound_close_player(&sound.sting);
     if (sound.shortCues) sf64_synth_close(sound.shortCues);
     for (int fx = 0; fx < SoundFx_Count; ++fx)
     {
@@ -291,17 +313,18 @@ void sound_music(SoundMusic cue)
         // into the theme it hands over to. The two are separate files because
         // MID64 loops whole sequences and has no internal loop point, so a bar
         // that must play once cannot live inside the loop it introduces.
-        sound.warmup = mid64player_load(MUSIC_MENU_WARMUP);
-        if (sound.warmup)
+        // This closes whatever sting is still ringing, which is the whole point:
+        // arriving at the menu from a finished game means the ending sting is
+        // still on this synth, and starting the warmup over it is what asserted.
+        mid64player_t *warmup = sound_play_cue(MUSIC_MENU_WARMUP, false);
+        if (warmup)
         {
             // Length read from the file rather than written down here, so
             // re-recording the warmup cannot silently desynchronise the
             // handoff -- and converted through the display's real refresh rate,
             // because a PAL console gives out fifty frames a second, not sixty.
-            sound.handoff = frames_for_ms(mid64player_get_duration_ms(sound.warmup));
+            sound.handoff = frames_for_ms(mid64player_get_duration_ms(warmup));
             sound.afterWarmup = SoundMusic_Menu;
-            mid64player_set_loop(sound.warmup, false);
-            mid64player_play(sound.warmup, sf64_synth_midi_target(sound.shortCues));
             return;
         }
     }
@@ -317,16 +340,17 @@ void sound_sting(SoundSting sting)
 
     // Cutting whatever is still ringing is deliberate. These land on beats the
     // player caused, and two of them overlapping reads as a mistake rather than
-    // as counterpoint.
-    sound_close_player(&sound.sting);
-    sound.sting = mid64player_load(stingCues[sting]);
-    if (!sound.sting)
+    // as counterpoint. It also cancels a menu warmup, which is correct: a sting
+    // means the player has done something the warmup was only introducing.
+    if (sound.handoff > 0)
     {
-        debugf("sound: missing %s\n", stingCues[sting]);
-        return;
+        // The warmup is being cut short, so hand over to the theme now rather
+        // than leaving the menu silent once the sting finishes.
+        sound_play_music(sound.afterWarmup);
+        sound.handoff = 0;
+        sound.afterWarmup = SoundMusic_None;
     }
-    mid64player_set_loop(sound.sting, false);
-    mid64player_play(sound.sting, sf64_synth_midi_target(sound.shortCues));
+    sound_play_cue(stingCues[sting], false);
 }
 
 // The prize ladder runs 1 .. 1,000,000 with a joke 1337 in it. What matters for
