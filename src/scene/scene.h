@@ -71,6 +71,13 @@ void scene_2d_depth_reapply(void);
 // depth back to per-pixel. Call after the last HUD primitive.
 void scene_end_2d_depth(void);
 
+// The depth test and the depth write, separately, for the one model that wants
+// them apart. An eight-triangle shell covering the screen reads and writes two
+// bytes of depth per pixel on top of the two it writes of colour, and drawn
+// last there is nothing left to read what it writes -- so it tests and does
+// not write. See studio_draw_shell.
+void scene_set_depth(bool compare, bool write);
+
 // A flat panel behind text, drawn in whichever way the current 2D order needs.
 //
 // Late, over a finished scene, fill mode is four times faster and depth is

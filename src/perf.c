@@ -201,6 +201,12 @@ static const char *const partNames[PerfPart_Count] = {
     [PerfPart_Aa] = "rdp aa",
     [PerfPart_TileSync] = "tilesync",
     [PerfPart_HudEarly] = "hud early",
+    [PerfPart_ShellZ] = "shell z",
+    [PerfPart_Filter] = "bilinear",
+    [PerfPart_Dither] = "dither",
+    [PerfPart_NumWindow] = "num window",
+    [PerfPart_Clear] = "clear",
+    [PerfPart_ShellLast] = "shell last",
 };
 
 bool perf_part_enabled(PerfPart part)

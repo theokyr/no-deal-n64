@@ -106,6 +106,18 @@ static void apply_3d_render_mode(void)
     // and this is where that is undone. See scene_set_antialias for why it is
     // off by default; the profiler can force it either way.
     if (!antialias || !perf_part_enabled(PerfPart_Aa)) rdpq_mode_antialias(AA_NONE);
+
+    // The other two per-pixel settings t3d asks for, so the profiler can price
+    // them. Both change the picture rather than what is on screen, which is
+    // why they are variants rather than parts being removed.
+    if (!perf_part_enabled(PerfPart_Filter)) rdpq_mode_filter(FILTER_POINT);
+    if (!perf_part_enabled(PerfPart_Dither)) rdpq_mode_dithering(DITHER_NONE_NONE);
+}
+
+void scene_set_depth(bool compare, bool write)
+{
+    rdpq_sync_pipe();
+    rdpq_mode_zbuf(compare, write);
 }
 
 void scene_frame_begin(color_t clearColor)
@@ -117,7 +129,7 @@ void scene_frame_begin(color_t clearColor)
 
     t3d_viewport_attach(&viewport);
 
-    t3d_screen_clear_color(clearColor);
+    if (perf_part_enabled(PerfPart_Clear)) t3d_screen_clear_color(clearColor);
     t3d_screen_clear_depth();
 
     fm_vec3_t lightDirection = {{0.4f, -0.8f, -0.45f}};
@@ -525,6 +537,11 @@ void scene_prim_color(color_t color)
 
 void scene_number_window(int number)
 {
+    // The profiler's fourth per-pixel row: every case number is one two-
+    // triangle quad and twenty-six of them cost 1.8 ms, which is far more than
+    // two thousand pixels. Pinning all twenty-six to the same cell draws the
+    // wrong numbers and prices the window change that is the obvious suspect.
+    if (!perf_part_enabled(PerfPart_NumWindow)) number = 1;
     if (number < 1) number = 1;
     int index = number - 1;
     scene_atlas_window(SCENE_NUMBER_ANCHOR_X, SCENE_NUMBER_ANCHOR_Y,

@@ -64,6 +64,37 @@ typedef enum
     // the two can be measured against each other in one session. See
     // scene_begin_2d_depth for what the order is worth and why.
     PerfPart_HudEarly,
+
+    // Four that price a pixel rather than remove a thing, so they read the
+    // other way round: switched off, the frame draws something wrong on
+    // purpose and the row says what the right thing was costing.
+    //
+    // The studio shell is eight triangles covering the screen and 3.8 ms of
+    // RDP, which is three times what a 320x240 quad costs at one pixel per
+    // cycle. Something per-pixel is paying for that, and these are the three
+    // candidates: the depth buffer's read and write (six bytes a pixel with
+    // the colour write, over 76 800 of them), the bilinear sampler, and the
+    // dither. The fourth asks the same question of the case numbers, which
+    // cost 1.8 ms for two thousand pixels -- so whatever they are, it is not
+    // fill, and the per-copy tile window is the first suspect.
+    PerfPart_ShellZ,    // off: the shell is drawn with no depth at all
+    PerfPart_Filter,    // off: point sampling everywhere instead of bilinear
+    PerfPart_Dither,    // off: no RGB dither
+    PerfPart_NumWindow, // off: one atlas window for all 26 numbers
+
+    // The full-screen colour clear, which is a fill-mode rectangle over every
+    // pixel of the frame. If the shell covers the screen from every camera it
+    // is pure waste; if it does not, switching it off shows three-frames-ago
+    // through the gap, which is what this row is for.
+    PerfPart_Clear,
+
+    // Where the shell is drawn, and whether it writes depth.
+    //
+    // On: last, and depth-tested but not depth-writing, so every pixel of it
+    // the set already covers is rejected before the colour write, and none of
+    // its 76 800 pixels writes two bytes of depth that nobody reads. Off:
+    // first and writing, which is where it was.
+    PerfPart_ShellLast,
     PerfPart_Count
 } PerfPart;
 

@@ -1204,6 +1204,26 @@ static void draw_part(Studio *pStudio, StudioModelId model, PerfPart part)
     draw_model(pStudio, model);
 }
 
+// The room. Where it is drawn and what it does to the depth buffer is the
+// whole point; see the note at the end of studio_draw.
+static void studio_draw_shell(Studio *pStudio)
+{
+    const bool last = perf_part_enabled(PerfPart_ShellLast);
+    const bool depth = perf_part_enabled(PerfPart_ShellZ);
+
+    // Drawn last it must test and must not write. Drawn first it must do both,
+    // because the set behind it -- the banker's corner -- depends on the wall
+    // having claimed those pixels. The profiler can also take depth away
+    // entirely, which draws the corner through the wall and is how the traffic
+    // was priced in the first place.
+    if (last) scene_set_depth(true, false);
+    else if (!depth) scene_set_depth(false, false);
+
+    draw_part(pStudio, StudioModel_Studio, PerfPart_Set);
+
+    if (last || !depth) scene_set_depth(true, true);
+}
+
 void studio_draw(Studio *pStudio)
 {
     if (!pStudio || !pStudio->ready) return;
@@ -1214,7 +1234,9 @@ void studio_draw(Studio *pStudio)
     // load-bearing -- everything is depth-tested and nothing is blended -- but
     // it keeps material changes grouped. A model with nothing visible in this
     // view costs one early return inside scene_model_draw_all.
-    draw_part(pStudio, StudioModel_Studio, PerfPart_Set);
+    // The shell is drawn last now, so it is not here. See the note at the end.
+    if (!perf_part_enabled(PerfPart_ShellLast)) studio_draw_shell(pStudio);
+
     draw_part(pStudio, StudioModel_ValueBoard, PerfPart_Boards);
     if (perf_part_enabled(PerfPart_Values))
     {
@@ -1266,8 +1288,25 @@ void studio_draw(Studio *pStudio)
     draw_part(pStudio, StudioModel_ShowModelFar, PerfPart_People);
     draw_part(pStudio, StudioModel_Banker, PerfPart_People);
 
-    // Last, because it is the only cutout that overlaps other geometry: with
-    // no depth sorting on the RDP, drawing it after everything it stands in
-    // front of is what keeps its transparent corners transparent.
+    // Last of the set proper, because it is the only cutout that overlaps other
+    // geometry: with no depth sorting on the RDP, drawing it after everything
+    // it stands in front of is what keeps its transparent corners transparent.
     draw_part(pStudio, StudioModel_PopBurst, PerfPart_Reveal);
+
+    // And then the room, behind all of it.
+    //
+    // The shell is eight triangles and the most expensive thing in the game,
+    // because it covers nine tenths of the screen. Drawn first it paid twice:
+    // every one of those pixels wrote two bytes of colour that something else
+    // was about to write again, and two bytes of depth that nothing ever read
+    // -- nothing in this game is behind the room. Drawn last, depth-tested and
+    // not depth-writing, the set rejects it wherever the set is, and the depth
+    // writes are gone entirely.
+    //
+    // The one thing that *is* behind the shell is the banker's corner, and it
+    // still works: the office writes depth, the wall drawn afterwards is
+    // nearer and passes over it, and through the window -- where there is no
+    // wall geometry at all -- the office survives. That is why the office is
+    // drawn early above rather than moved down here with everything else.
+    if (perf_part_enabled(PerfPart_ShellLast)) studio_draw_shell(pStudio);
 }
