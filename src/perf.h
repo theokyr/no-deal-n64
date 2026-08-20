@@ -53,6 +53,12 @@ typedef enum
     PerfPart_Status,   // the two small corner lines, in the third font
     PerfPart_Heading,  // the Anton display face, which is outlined and large
     PerfPart_Aa,       // the RDP's coverage antialiasing
+    // The tile sync before each atlas-window change. Fifty-two of them a frame,
+    // one per case number and one per value-ladder entry, and each one drains
+    // the RDP of primitives still reading that tile. Switching them off draws
+    // the wrong thing -- that is the point of the sync -- so this exists only
+    // to find out whether it is worth engineering around.
+    PerfPart_TileSync,
     PerfPart_Count
 } PerfPart;
 

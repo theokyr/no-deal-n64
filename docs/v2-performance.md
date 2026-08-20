@@ -305,6 +305,19 @@ at its ceiling* rather than drift -- but the per-part costs on that side of the
 cliff cannot be read off directly any more. A sweep with headroom (in 16:9 BOX,
 or on an NTSC console) is what the next round of this wants.
 
+### Things that turned out not to matter
+
+Worth recording so nobody spends an evening on them:
+
+- **The tile syncs.** `scene_atlas_window` issues an `rdpq_sync_tile()` before
+  every atlas-window change, which is fifty-two RDP drains a frame across the
+  case numbers and the value ladder. Removing them all (which draws the wrong
+  thing -- the sync is required) is worth **160 µs**. It is not the lever it
+  looks like.
+- **Warming the font before the 3D pass** — see above; it makes the frame worse.
+- **The filled panels behind the text**, at 35–369 µs for two full-width
+  rectangles in fill mode.
+
 ### Still true, and still the biggest things
 
 The characters and the studio shell are the two largest items and both are

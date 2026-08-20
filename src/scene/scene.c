@@ -394,8 +394,11 @@ void scene_atlas_window(int anchorX, int anchorY, int cellX, int cellY)
     if (originY < 0) originY = 0;
 
     // The sync is not optional: triangles from the previous copy may still be
-    // in flight, and this changes the tile they are reading.
-    rdpq_sync_tile();
+    // in flight, and this changes the tile they are reading. The profiler can
+    // take it away, which draws the wrong thing -- that is what it is for. It
+    // is the only way to find out what fifty-two RDP drains a frame are worth
+    // before deciding whether to engineer around them.
+    if (perf_part_enabled(PerfPart_TileSync)) rdpq_sync_tile();
     rdpq_set_tile_size(TILE0, originX, originY, 64, 64);
 }
 

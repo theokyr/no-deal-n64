@@ -199,6 +199,7 @@ static const char *const partNames[PerfPart_Count] = {
     [PerfPart_Status] = "status",
     [PerfPart_Heading] = "heading",
     [PerfPart_Aa] = "rdp aa",
+    [PerfPart_TileSync] = "tilesync",
 };
 
 bool perf_part_enabled(PerfPart part)
