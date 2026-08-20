@@ -39,7 +39,8 @@ static void report_frame_rate(void)
     for (int seg = 0; seg < PerfSeg_Count; ++seg) cpu += r->segUs[seg];
 
     debugf("perf: %lu us/frame (%lu.%02lu fps) work %lu camera %d %s "
-           "rdp busy %lu pipe %lu tmem %lu cpu %lu (wait %lu upd %lu 3d %lu 2d %lu snd %lu)\n",
+           "rdp busy %lu span %lu tmem %lu cpu %lu (wait %lu upd %lu 3d %lu 2d %lu snd %lu) "
+           "blocked rspq %lu pi %lu\n",
            (unsigned long)r->frameUs,
            1000000u / r->frameUs, (100000000u / r->frameUs) % 100,
            (unsigned long)r->workUs,
@@ -51,7 +52,8 @@ static void report_frame_rate(void)
            (unsigned long)r->segUs[PerfSeg_Update],
            (unsigned long)r->segUs[PerfSeg_Draw3D],
            (unsigned long)r->segUs[PerfSeg_Draw2D],
-           (unsigned long)r->segUs[PerfSeg_Sound]);
+           (unsigned long)r->segUs[PerfSeg_Sound],
+           (unsigned long)r->rspqUs, (unsigned long)r->piUs);
 }
 
 int main(void)

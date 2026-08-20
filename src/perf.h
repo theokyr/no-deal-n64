@@ -122,9 +122,29 @@ typedef struct
     // still tell an improvement from a coincidence.
     uint32_t workUs;
     uint32_t segUs[PerfSeg_Count];
-    uint32_t rdpBusyUs; // RDP not idle
-    uint32_t rdpPipeUs; // RDP pipeline busy: the fill-rate number
+    uint32_t rdpBusyUs; // DPC_CMD_BUSY: the closest thing to RDP activity there is
+    // DPC_PIPE_BUSY, which is not the fill-rate number and was labelled as one
+    // here for a while. n64brew's RDP_Interface has it: this counts from the
+    // first command received by RDP DMA to the following SYNC_FULL, and keeps
+    // counting while the RDP has nothing to do. So it is the gross span of the
+    // drawing, not the work inside it -- and `pipe - busy` is therefore the
+    // RDP's starvation gap, which is the one signal that separates a frame
+    // that is short of fill from a frame that is short of commands.
+    uint32_t rdpPipeUs;
     uint32_t rdpTmemUs; // RDP loading texture memory
+
+    // What the CPU spent blocked rather than working, out of libdragon's own
+    // accounting buckets.
+    //
+    // Worth having because the segment timers cannot tell the difference. They
+    // say `Draw3D` is "issuing the set's draw commands (not executing them)",
+    // and that is only true while the CPU stays ahead of the RSP. It was not
+    // true for the whole life of this game until the HUD moved to the front of
+    // the frame, the segment that grew was Draw3D, and nothing in the ROM
+    // would have caught it a second time.
+    uint32_t rspqUs; // blocked in rspq waiting for the RSP to drain a buffer
+    uint32_t piUs;   // blocked on cartridge DMA, which is where the audio lives
+
     bool counters;      // false where the counters read zero (some emulators)
 } PerfReport;
 

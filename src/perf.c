@@ -26,6 +26,24 @@
 #define DPC_PIPE_BUSY ((volatile uint32_t *)0xA4100018)
 #define DPC_TMEM_BUSY ((volatile uint32_t *)0xA410001C)
 
+// libdragon's own time accounting, which is exactly the instrument the segment
+// timers are not: a bucket per reason the CPU stopped doing work.
+//
+// Declared by hand. `acct_get_ticks` is an exported global -- confirmed with
+// nm against the installed libdragon.a -- but accounting_internal.h is not
+// installed with the toolchain, so there is no header to include. The
+// prototype and the enum values have to be right: the linker cannot type-check
+// a hand-written extern, and a wrong one links cleanly and returns nonsense.
+//
+// ACCT_CAT_IRQ is deliberately not read. Nothing in libdragon ever switches to
+// it -- its own profiler substitutes an emulator counter and says why -- so it
+// reads a flat zero on hardware forever, and interrupt time is charged to
+// whichever spin bucket was current instead. Nor ACCT_CAT_DISPLAY, which is
+// the same spin PerfSeg_Wait already measures.
+#define ACCT_CAT_RSPQ 4
+#define ACCT_CAT_PI 7
+extern uint64_t acct_get_ticks(int category);
+
 #define DPC_COUNTER_MASK 0xFFFFFFu
 // 62.5 ticks per microsecond, expressed as a fraction so the conversion stays
 // in integers: microseconds = ticks * 2 / 125.
@@ -52,6 +70,9 @@ typedef struct
     uint32_t lastBusy, lastPipe, lastTmem;
     uint32_t busyTicks, pipeTicks, tmemTicks;
     bool haveCounters;
+
+    uint64_t lastRspq, lastPi;
+    uint32_t rspqTicks, piTicks;
 
     int frames;
     PerfReport report;
@@ -94,6 +115,8 @@ void perf_init(void)
 {
     memset(&perf, 0, sizeof(perf));
     perf.hudProbe = PerfProbe_Glyph;
+    perf.lastRspq = acct_get_ticks(ACCT_CAT_RSPQ);
+    perf.lastPi = acct_get_ticks(ACCT_CAT_PI);
     perf.lastBusy = *DPC_BUSY & DPC_COUNTER_MASK;
     perf.lastPipe = *DPC_PIPE_BUSY & DPC_COUNTER_MASK;
     perf.lastTmem = *DPC_TMEM_BUSY & DPC_COUNTER_MASK;
@@ -133,6 +156,8 @@ static void perf_publish(void)
     out->workUs = out->frameUs > out->segUs[PerfSeg_Wait]
                       ? out->frameUs - out->segUs[PerfSeg_Wait]
                       : 0;
+    out->rspqUs = (uint32_t)(TICKS_TO_US(perf.rspqTicks) / frames);
+    out->piUs = (uint32_t)(TICKS_TO_US(perf.piTicks) / frames);
     out->rdpBusyUs = dpc_to_us(perf.busyTicks, frames);
     out->rdpPipeUs = dpc_to_us(perf.pipeTicks, frames);
     out->rdpTmemUs = dpc_to_us(perf.tmemTicks, frames);
@@ -140,6 +165,7 @@ static void perf_publish(void)
 
     perf.frameTicks = 0;
     perf.busyTicks = perf.pipeTicks = perf.tmemTicks = 0;
+    perf.rspqTicks = perf.piTicks = 0;
     memset(perf.segTicks, 0, sizeof(perf.segTicks));
     perf.frames = 0;
 }
@@ -160,6 +186,16 @@ void perf_frame_start(void)
         perf.busyTicks += busy;
         perf.pipeTicks += pipe;
         perf.tmemTicks += tmem;
+
+        // The accounting buckets are monotonic 64-bit totals, so these are
+        // plain differences rather than the masked wrap-around the RDP's
+        // 24-bit counters need.
+        const uint64_t rspq = acct_get_ticks(ACCT_CAT_RSPQ);
+        const uint64_t pi = acct_get_ticks(ACCT_CAT_PI);
+        perf.rspqTicks += (uint32_t)(rspq - perf.lastRspq);
+        perf.piTicks += (uint32_t)(pi - perf.lastPi);
+        perf.lastRspq = rspq;
+        perf.lastPi = pi;
         if (busy) perf.haveCounters = true;
 
         ++perf.frames;
@@ -287,7 +323,9 @@ typedef struct
     int frame;   // within the step
     uint32_t accWorkTicks;
     uint32_t accBusy, accPipe;
+    uint32_t accRspq;
     uint32_t lastBusy, lastPipe, lastWait;
+    uint64_t lastRspq;
     uint64_t lastTicks;
 
     uint32_t baseWorkUs, baseBusyUs, basePipeUs;
@@ -401,7 +439,7 @@ static void sweep_apply(void)
 
     sweep.frame = 0;
     sweep.accWorkTicks = 0;
-    sweep.accBusy = sweep.accPipe = 0;
+    sweep.accBusy = sweep.accPipe = sweep.accRspq = 0;
     sweep.lastTicks = 0;
 }
 
@@ -416,7 +454,7 @@ void perf_sweep_start(void)
     // under it would read the same -- which is what the first run of this
     // printed, and it looked like every part of the set costing an identical
     // 1.4 ms.
-    debugf("sweep: part            us work   delta   rdp busy  rdp pipe%s\n",
+    debugf("sweep: part            us work   delta   rdp busy  rdp span  rspq%s\n",
            perf.haveCounters ? "" : "  (rdp counters dead)");
 }
 
@@ -449,6 +487,7 @@ void perf_sweep_update(void)
     const uint64_t now = get_ticks();
     const uint32_t busy = *DPC_BUSY & DPC_COUNTER_MASK;
     const uint32_t pipe = *DPC_PIPE_BUSY & DPC_COUNTER_MASK;
+    const uint64_t rspq = acct_get_ticks(ACCT_CAT_RSPQ);
 
     ++sweep.frame;
     if (sweep.frame > SWEEP_SETTLE_FRAMES && sweep.lastTicks != 0)
@@ -458,7 +497,9 @@ void perf_sweep_update(void)
         sweep.accWorkTicks += (elapsed > waited) ? (elapsed - waited) : 0;
         sweep.accBusy += (busy - sweep.lastBusy) & DPC_COUNTER_MASK;
         sweep.accPipe += (pipe - sweep.lastPipe) & DPC_COUNTER_MASK;
+        sweep.accRspq += (uint32_t)(rspq - sweep.lastRspq);
     }
+    sweep.lastRspq = rspq;
     sweep.lastTicks = now;
     sweep.lastWait = perf.waitTotalTicks;
     sweep.lastBusy = busy;
@@ -469,14 +510,19 @@ void perf_sweep_update(void)
     const uint32_t workUs = (uint32_t)(TICKS_TO_US(sweep.accWorkTicks) / SWEEP_MEASURE_FRAMES);
     const uint32_t busyUs = dpc_to_us(sweep.accBusy, SWEEP_MEASURE_FRAMES);
     const uint32_t pipeUs = dpc_to_us(sweep.accPipe, SWEEP_MEASURE_FRAMES);
+    // What the CPU spent blocked on the RSP during the same window. A row
+    // where this is large is a row where the frame is not overlapping, which
+    // reads exactly like a fill-rate row in every other column.
+    const uint32_t rspqUs = (uint32_t)(TICKS_TO_US(sweep.accRspq) / SWEEP_MEASURE_FRAMES);
 
     if (sweep.step < 0)
     {
         sweep.baseWorkUs = workUs;
         sweep.baseBusyUs = busyUs;
         sweep.basePipeUs = pipeUs;
-        debugf("sweep: %-12s %8lu       -  %8lu  %8lu\n", sweep.label,
-               (unsigned long)workUs, (unsigned long)busyUs, (unsigned long)pipeUs);
+        debugf("sweep: %-12s %8lu       -  %8lu  %8lu  %6lu\n", sweep.label,
+               (unsigned long)workUs, (unsigned long)busyUs, (unsigned long)pipeUs,
+               (unsigned long)rspqUs);
     }
     else
     {
@@ -484,9 +530,10 @@ void perf_sweep_update(void)
         // either side of zero, which is a more honest reading than a clamped
         // zero that looks like a measurement.
         const int32_t delta = (int32_t)sweep.baseWorkUs - (int32_t)workUs;
-        debugf("sweep: %-12s %8lu  %+6ld  %8lu  %8lu\n", sweep.label,
+        debugf("sweep: %-12s %8lu  %+6ld  %8lu  %8lu  %6lu\n", sweep.label,
                (unsigned long)workUs, (long)delta,
-               (unsigned long)busyUs, (unsigned long)pipeUs);
+               (unsigned long)busyUs, (unsigned long)pipeUs,
+               (unsigned long)rspqUs);
     }
 
     ++sweep.step;
@@ -553,7 +600,11 @@ void perf_overlay_draw(void)
     // answer -- a frame that is 90% RDP-busy is a fill-rate problem and one
     // that is 30% RDP-busy is an RSP problem, and the totals look identical.
     const uint32_t busyPercent = r->frameUs ? (r->rdpBusyUs * 100u) / r->frameUs : 0;
-    const uint32_t pipePercent = r->frameUs ? (r->rdpPipeUs * 100u) / r->frameUs : 0;
+    // Not a percentage of anything: the gap between the gross drawing span and
+    // the work inside it, which is the RDP waiting for something to draw. See
+    // the note on rdpPipeUs in perf.h.
+    const uint32_t starvedUs = r->rdpPipeUs > r->rdpBusyUs
+                                   ? r->rdpPipeUs - r->rdpBusyUs : 0;
 
     rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
                      "^0%c%lu us  work %lu us  vsync %lu us  %.2f Hz",
@@ -565,9 +616,9 @@ void perf_overlay_draw(void)
     if (r->counters)
     {
         rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
-                         "^00rdp busy %lu (%lu%%)  pipe %lu (%lu%%)  tmem %lu",
+                         "^00rdp busy %lu (%lu%%)  starved %lu  tmem %lu",
                          (unsigned long)r->rdpBusyUs, (unsigned long)busyPercent,
-                         (unsigned long)r->rdpPipeUs, (unsigned long)pipePercent,
+                         (unsigned long)starvedUs,
                          (unsigned long)r->rdpTmemUs);
     }
     else
@@ -586,14 +637,16 @@ void perf_overlay_draw(void)
     for (int seg = 0; seg < PerfSeg_Count; ++seg) cpu += r->segUs[seg];
 
     rdpq_text_printf(NULL, FONT_SIZE_SMALL, OVERLAY_X, y,
-                     "^00cpu %lu = wait %lu snd %lu upd %lu 3d %lu 2d %lu in %lu",
+                     "^00cpu %lu = wait %lu snd %lu upd %lu 3d %lu 2d %lu in %lu"
+                     "   blocked: rspq %lu pi %lu",
                      (unsigned long)cpu,
                      (unsigned long)r->segUs[PerfSeg_Wait],
                      (unsigned long)r->segUs[PerfSeg_Sound],
                      (unsigned long)r->segUs[PerfSeg_Update],
                      (unsigned long)r->segUs[PerfSeg_Draw3D],
                      (unsigned long)r->segUs[PerfSeg_Draw2D],
-                     (unsigned long)r->segUs[PerfSeg_Input]);
+                     (unsigned long)r->segUs[PerfSeg_Input],
+                     (unsigned long)r->rspqUs, (unsigned long)r->piUs);
     y += OVERLAY_LINE + 2;
 
     for (int row = 0; row < OVERLAY_ROWS; ++row)

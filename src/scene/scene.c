@@ -529,9 +529,19 @@ void scene_value_window(int index)
 
 void scene_prim_color(color_t color)
 {
-    // Same reasoning as the sync in scene_atlas_window: triangles from the
-    // previous copy may still be in flight and this changes what they read.
-    rdpq_sync_pipe();
+    // No sync, unlike scene_atlas_window, and the difference is in the
+    // hardware rather than in how careful this is being. The RDP interlocks
+    // four attributes on its own -- primitive colour, primitive depth, the
+    // scissor and the tile size -- and a primitive colour is one of them
+    // (n64brew's RDP_Pipeline, "Synchronization"). libdragon says the same in
+    // one line above rdpq_set_prim_color, and Tiny3D sets it per material with
+    // no sync at all.
+    //
+    // This did sync, on the assumption that changing it under triangles in
+    // flight was the same hazard as changing a tile. That was wrong, and it is
+    // the premise the value ladder's colour grouping was built on -- the
+    // grouping is still worth having for the pipeline stalls it does *not*
+    // cause, but it was never buying twenty-six pipe syncs.
     rdpq_set_prim_color(color);
 }
 

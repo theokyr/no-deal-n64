@@ -424,10 +424,14 @@ static void studio_place_values(Studio *pStudio)
     // The callback that draws these has to say two things per entry: which
     // amount it shows, and whether it is still in play. The first is a tile
     // window and is different for all twenty-six. The second is one of three
-    // primitive colours -- struck off, cheap half, big half -- and setting it
-    // costs a pipeline sync, which drains the RDP of everything still in
-    // flight. Twenty-six drains for three distinct values is the whole saving:
-    // grouped, the colour changes only where the group does.
+    // primitive colours -- struck off, cheap half, big half -- and grouped,
+    // the colour changes only where the group does, which is three commands
+    // instead of twenty-six.
+    //
+    // This was written believing a primitive colour costs a pipeline sync. It
+    // does not; see scene_prim_color. The ordering is kept because it is free
+    // and three commands beat twenty-six, not because it is worth two dozen
+    // RDP drains.
     //
     // Nothing about the board moves, because an entry's *position* still comes
     // from its ladder slot; only the order the matrices are written in changes,
@@ -1180,8 +1184,11 @@ static void select_value_slot(void *userData, int index)
                               : ((slot < STUDIO_VALUE_PER_BOARD) ? valueColorLow : valueColorHigh);
 
     // Only where it actually changes. The matrices were written in colour order
-    // by studio_place_values for exactly this: a primitive colour costs a
-    // pipeline sync, and three of those a frame is not twenty-six.
+    // by studio_place_values for exactly this -- though not for the reason it
+    // was written for: a primitive colour does not cost a pipeline sync, and
+    // scene_prim_color says why. What it does cost is a command in the queue
+    // and a register write, so three of them a frame is still better than
+    // twenty-six, and the ordering costs nothing to keep.
     if (index == 0 || color_to_packed32(color) != color_to_packed32(pStudio->lastValueColor))
     {
         pStudio->lastValueColor = color;
