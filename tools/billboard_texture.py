@@ -28,7 +28,7 @@ build.
 import argparse
 import os
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 # The studio's black, matching gen_model_textures.py -- these silhouettes are
 # meant to look like they came off the same set as everything else.
@@ -39,30 +39,17 @@ MAX_COLOURS = 16
 
 
 def _downsample(master, size):
-    """Box-filter to `size` x `size` with the alpha carried through the colour.
+    """Box-filter to `size` x `size`.
 
-    Resizing an RGBA image averages colour and alpha separately, so every texel
-    on an edge is mixed with whatever RGB happens to sit under the transparent
-    part of the master -- which is usually white, and which arrives as a pale
-    fringe all the way round the figure. Multiplying by alpha first and dividing
-    it back out afterwards averages only the colour that was actually there.
+    **Do not premultiply by alpha first.** Pillow's resize is already
+    alpha-weighted on an RGBA image -- it premultiplies internally, resamples,
+    and divides the alpha back out -- so doing it by hand divides by alpha
+    twice. Every partially covered texel then comes back brighter by 255/a,
+    which is a white fringe exactly where coverage is thinnest: the outline of a
+    shoe, the edge of a shoulder. Resizing a single band on its own is *not*
+    alpha-weighted, which is what makes the mistake look reasonable.
     """
-    red, green, blue, alpha = master.convert("RGBA").split()
-    premultiplied = Image.merge("RGBA", (ImageChops.multiply(red, alpha),
-                                         ImageChops.multiply(green, alpha),
-                                         ImageChops.multiply(blue, alpha),
-                                         alpha))
-
-    small = premultiplied.resize((size, size), Image.BOX)
-    out = Image.new("RGBA", (size, size))
-    source, target = small.load(), out.load()
-    for y in range(size):
-        for x in range(size):
-            r, g, b, a = source[x, y]
-            target[x, y] = (0, 0, 0, 0) if a == 0 else (
-                min(255, r * 255 // a), min(255, g * 255 // a),
-                min(255, b * 255 // a), a)
-    return out
+    return master.convert("RGBA").resize((size, size), Image.BOX)
 
 
 def flatten(master, size, threshold, mirror=False, colour=None):
@@ -95,8 +82,12 @@ def flatten(master, size, threshold, mirror=False, colour=None):
     # cutout round-trips through it with its transparent region turned into
     # whatever colour was nearest; the original alpha goes back on afterwards as
     # a hard mask. Same treatment as every texture in gen_model_textures.py.
+    # dither=NONE matters: Floyd-Steinberg is the default and diffuses
+    # quantisation error into neighbouring texels, which at 64x64 is not a
+    # smoother gradient but visible speckle along every edge.
     quantised = small.convert("RGB").quantize(colors=MAX_COLOURS - 1,
-                                              method=Image.MEDIANCUT)
+                                              method=Image.MEDIANCUT,
+                                              dither=Image.Dither.NONE)
     out = quantised.convert("RGBA")
     out.putalpha(alpha)
     return out
