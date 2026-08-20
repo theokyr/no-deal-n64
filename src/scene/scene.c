@@ -18,6 +18,10 @@ static fm_vec3_t cameraForward = {{0, 0, -1}};
 static float projectionAspect = 4.0f / 3.0f;
 static bool antialias = false;
 
+// Whether the 2D pass currently running is the one drawn before the set, and
+// therefore has to claim depth. See scene_begin_2d_depth.
+static bool twoDepth = false;
+
 // Lighting is fixed for now: one warm key light from the front-left plus
 // enough ambient that the unlit side of a character does not go black on a CRT.
 static const uint8_t colorAmbient[4] = {118, 116, 132, 0xFF};
@@ -84,17 +88,32 @@ int scene_frame_index(void)
     return frameIndex;
 }
 
-void scene_frame_begin(color_t clearColor)
+// The render state the set is drawn in. t3d_frame_start is a pure rdpq mode
+// block -- combiner, blender, TLUT, depth, filter, dither -- and asking for it
+// again is the only honest way to undo a 2D pass, because the alternative is a
+// hand-written list that drifts from t3d's the first time t3d changes.
+//
+// It has to be undone rather than assumed: a material only re-applies what its
+// own mask covers, and the converter's mask is alpha compare, the sampler and
+// ZMODE. A blender left multiplying by a glyph's alpha, or a TLUT left on from
+// a monochrome atlas, therefore survives into the set -- which is what the
+// first version of the early 2D pass did, and it drew the whole studio dark.
+static void apply_3d_render_mode(void)
 {
-    // Cycle the per-framebuffer slot before anything writes a matrix.
-    frameIndex = (frameIndex + 1) % SCENE_FB_COUNT;
-
     t3d_frame_start();
 
     // t3d_frame_start asks the RDP for coverage antialiasing (AA_STANDARD),
     // and this is where that is undone. See scene_set_antialias for why it is
     // off by default; the profiler can force it either way.
     if (!antialias || !perf_part_enabled(PerfPart_Aa)) rdpq_mode_antialias(AA_NONE);
+}
+
+void scene_frame_begin(color_t clearColor)
+{
+    // Cycle the per-framebuffer slot before anything writes a matrix.
+    frameIndex = (frameIndex + 1) % SCENE_FB_COUNT;
+
+    apply_3d_render_mode();
 
     t3d_viewport_attach(&viewport);
 
@@ -152,6 +171,92 @@ void scene_begin_2d(void)
     // t3d leaves the RDP configured for 3D (depth test, its own combiner). The
     // sprite and text drawing assumes the plain 2D setup, and in particular
     // must not depth-test against the scene it is drawn over.
+    twoDepth = false;
+    rdpq_set_mode_standard();
+    rdpq_mode_zoverride(false, 0.0f, 0);
+    rdpq_mode_zbuf(false, false);
+    rdpq_mode_alphacompare(1);
+}
+
+// The render state a depth-priority 2D pass draws in, without the syncs --
+// so that scene_slab can get back to it after a panel without draining the
+// pipeline for the second time in three commands.
+static void apply_2d_depth_state(void)
+{
+    rdpq_set_mode_standard();
+    // Nearest depth there is, and the same for every pixel: a rectangle has no
+    // per-vertex Z to interpolate, so the only depth it can have is this one.
+    rdpq_mode_zoverride(true, 0.0f, 0);
+    // Write it, but do not test against it. Nothing has been drawn yet, and a
+    // HUD element may legitimately overlap another one.
+    rdpq_mode_zbuf(false, true);
+    rdpq_mode_alphacompare(1);
+}
+
+void scene_begin_2d_depth(void)
+{
+    // Nothing of t3d's is in flight here -- this runs before the first model --
+    // but the depth clear is, and it is an RSP DMA rather than an RDP fill.
+    rdpq_sync_pipe();
+    rdpq_sync_tile();
+
+    twoDepth = true;
+    apply_2d_depth_state();
+}
+
+void scene_2d_depth_reapply(void)
+{
+    if (!twoDepth) return;
+    rdpq_mode_zoverride(true, 0.0f, 0);
+    rdpq_mode_zbuf(false, true);
+
+    // And a cutout, which the outlined face does not otherwise get.
+    //
+    // An aliased-outline font has no alpha compare: its transparency is the
+    // blender multiplying by a combined alpha of zero, which leaves the colour
+    // alone and still *writes the pixel* -- and therefore its depth. Drawn
+    // after the set that is invisible; drawn before it, every heading punches
+    // a rectangle of clear colour out of the scene behind it, which is exactly
+    // what the first version of this did. A threshold of one discards only the
+    // fully transparent texels, so partially covered edges still blend and the
+    // outline is unchanged.
+    rdpq_mode_alphacompare(1);
+}
+
+void scene_end_2d_depth(void)
+{
+    rdpq_sync_pipe();
+    rdpq_sync_tile();
+
+    twoDepth = false;
+
+    // Everything the 2D pass touched, back to what the set expects. The depth
+    // source is not part of that block, so it is undone by hand.
+    apply_3d_render_mode();
+    rdpq_mode_zoverride(false, 0.0f, 0);
+}
+
+void scene_slab(int x0, int y0, int x1, int y1, color_t color)
+{
+    if (twoDepth)
+    {
+        // Standard mode with a flat combiner rather than fill mode. It costs
+        // four times the fill -- about 230 us of full-width panel becomes about
+        // 900 -- and it is the only way a panel drawn before the set survives
+        // it, which is worth five milliseconds.
+        rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+        rdpq_set_prim_color(color);
+        rdpq_fill_rectangle(x0, y0, x1, y1);
+        apply_2d_depth_state();
+        return;
+    }
+
+    rdpq_set_mode_fill(color);
+    rdpq_fill_rectangle(x0, y0, x1, y1);
+
+    // Back to the state the text drawing expects. The fill mode above is a
+    // different cycle type, and leaving it set turns every glyph after it into
+    // a solid rectangle.
     rdpq_set_mode_standard();
     rdpq_mode_zbuf(false, false);
     rdpq_mode_alphacompare(1);

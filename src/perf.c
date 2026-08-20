@@ -200,6 +200,7 @@ static const char *const partNames[PerfPart_Count] = {
     [PerfPart_Heading] = "heading",
     [PerfPart_Aa] = "rdp aa",
     [PerfPart_TileSync] = "tilesync",
+    [PerfPart_HudEarly] = "hud early",
 };
 
 bool perf_part_enabled(PerfPart part)
@@ -262,7 +263,15 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_2D_CI4 (PerfPart_Count + 8)     // a paletted sprite: a TLUT
 #define SWEEP_STEP_WARM (PerfPart_Count + 9)       // the whole HUD, font warmed first
 #define SWEEP_STEP_SOUND (PerfPart_Count + 10)     // the only step with any sound in it
-#define SWEEP_STEP_COUNT (PerfPart_Count + 11)
+#define SWEEP_STEP_2D_BLOCK (PerfPart_Count + 11)  // one rectangle, out of an rspq block
+#define SWEEP_STEP_2D_SYNCS (PerfPart_Count + 12)  // one rectangle, behind a full drain
+#define SWEEP_STEP_COUNT (PerfPart_Count + 13)
+
+// One step is not a part being taken away but an order being put back, so it
+// reads the other way round from every other row: a negative delta there is a
+// saving. It falls out of the part list because "no hud early" is exactly the
+// old frame order.
+
 
 typedef struct
 {
@@ -354,6 +363,20 @@ static void sweep_apply(void)
         perf_part_set(PerfPart_Hud, false);
         perf.hudProbe = PerfProbe_GlyphOther;
         snprintf(sweep.label, sizeof(sweep.label), "2d: glyph 2nd font");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_BLOCK)
+    {
+        // Read against "2d: rect", not against the baseline: the two draw the
+        // same rectangle and differ only in whether it came out of a block.
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_Block;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: rect in block");
+    }
+    else if (sweep.step == SWEEP_STEP_2D_SYNCS)
+    {
+        perf_part_set(PerfPart_Hud, false);
+        perf.hudProbe = PerfProbe_Syncs;
+        snprintf(sweep.label, sizeof(sweep.label), "2d: rect + syncs");
     }
     else if (sweep.step == SWEEP_STEP_AA_ON)
     {
@@ -504,11 +527,7 @@ void perf_sweep_update(void)
 
 static void overlay_slab(int x0, int y0, int x1, int y1)
 {
-    rdpq_set_mode_fill(RGBA32(6, 8, 18, 0xFF));
-    rdpq_fill_rectangle(x0, y0, x1, y1);
-    rdpq_set_mode_standard();
-    rdpq_mode_zbuf(false, false);
-    rdpq_mode_alphacompare(1);
+    scene_slab(x0, y0, x1, y1, RGBA32(6, 8, 18, 0xFF));
 }
 
 void perf_overlay_draw(void)

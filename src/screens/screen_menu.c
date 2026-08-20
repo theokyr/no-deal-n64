@@ -71,8 +71,6 @@ void screen_menu_draw_3d(ScreenMenuState *pScreenState)
 {
     (void)pScreenState;
 
-    scene_frame_begin(RGBA32(12, 14, 34, 0xFF));
-
     Studio *studio = game_studio();
     if (studio) studio_draw(studio);
 }

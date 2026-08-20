@@ -1,6 +1,7 @@
 #include "view_playing.h"
 #include "../../../audio/sound.h"
 #include "../../../perf.h"
+#include "../../../scene/scene.h"
 #include <rdpq.h>
 #include "../../../fonts.h"
 #include "../../../rendering.h"
@@ -98,15 +99,10 @@ static void ui_slab(int x0, int y0, int x1, int y1)
 {
     if (!perf_part_enabled(PerfPart_Slabs)) return;
 
-    rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
-    rdpq_fill_rectangle(x0, y0, x1, y1);
-
-    // Back to the state the text drawing expects. The fill mode above is a
-    // different cycle type, and leaving it set turns every glyph after it into
-    // a solid rectangle.
-    rdpq_set_mode_standard();
-    rdpq_mode_zbuf(false, false);
-    rdpq_mode_alphacompare(1);
+    // scene_slab rather than a fill rectangle here, because how a panel has to
+    // be drawn depends on whether the 2D pass is running before or after the
+    // set. See scene_slab.
+    scene_slab(x0, y0, x1, y1, RGBA32(10, 12, 28, 0xFF));
 }
 
 void view_playing_draw_board(ScreenPlayingState *pScreenState)

@@ -24,6 +24,12 @@ static bool usblogReady = false;
 static sprite_t *probeSprite = NULL;
 static sprite_t *probeSpriteCI4 = NULL;
 
+// A recorded rspq block with one rectangle in it, and nothing else. It exists
+// to answer the question in perf.h: rdpq_font replays a block to upload its
+// atlas, and a block is the one thing a glyph does that a sprite blit does not.
+// Recorded once, on first use, because recording is not the part being priced.
+static rspq_block_t *probeBlock = NULL;
+
 void game_note_usblog(bool ok)
 {
     usblogReady = ok;
@@ -39,6 +45,14 @@ static const color_t fontStyles[FONT_STYLE_COUNT] = {
     [FONT_STYLE_MONEY] = {0x7C, 0xE8, 0x8C, 0xFF},
 };
 
+// Handed to every font style so that rdpq_font cannot lose the depth override
+// the early 2D pass is drawn with. See scene_2d_depth_reapply.
+static void font_style_keep_depth(void *arg)
+{
+    (void)arg;
+    scene_2d_depth_reapply();
+}
+
 static void game_register_font(int id, const char *path)
 {
     rdpq_font_t *font = rdpq_font_load(path);
@@ -52,7 +66,10 @@ static void game_register_font(int id, const char *path)
 
     for (int style = 0; style < FONT_STYLE_COUNT; ++style)
     {
-        rdpq_font_style(font, style, &(rdpq_fontstyle_t){.color = fontStyles[style]});
+        rdpq_font_style(font, style, &(rdpq_fontstyle_t){
+            .color = fontStyles[style],
+            .custom = font_style_keep_depth,
+        });
     }
     rdpq_text_register_font(id, font);
 }
@@ -127,8 +144,6 @@ void game_studio_idle_update(void)
 
 void game_studio_idle_draw(void)
 {
-    scene_frame_begin(RGBA32(12, 14, 34, 0xFF));
-
     Studio *studio = game_studio();
     if (studio) studio_draw(studio);
 }
@@ -166,6 +181,8 @@ void game_update()
     }
 }
 
+static void game_draw_2d(void);
+
 void game_draw()
 {
     // One throwaway glyph, before the 3D pass has been given anything to do.
@@ -180,8 +197,36 @@ void game_draw()
         rdpq_text_printf(NULL, FONT_SIZE_SMALL, 2, 8, "^02.");
     }
 
-    // 3D first: this also clears the framebuffer, so it runs for every screen
-    // whether or not that screen has any models.
+    // The clear belongs to the frame, not to a screen. Every screen wanted the
+    // same one, and the 2D pass now has to be able to run between the clear and
+    // the first model -- which it cannot if the clear is buried inside a
+    // screen's 3D draw.
+    scene_frame_begin(SCENE_CLEAR_COLOR);
+
+    // The 2D pass, first or last.
+    //
+    // Last is where it was and where it obviously belongs, and it costs 5.2 ms
+    // of a 20 ms frame. rdpq_font uploads its atlas by replaying a recorded
+    // rspq block; running a block switches the RDP's command buffer, and that
+    // cannot happen until the RDP has consumed the buffer it is on. Asked for
+    // after the set has been queued, it is a wait for twelve milliseconds of
+    // triangles with the CPU stalled and the RDP then idle. A trivial block
+    // containing one rectangle costs exactly the same as a glyph, which is how
+    // this was pinned down -- see PerfProbe_Block.
+    //
+    // First, it costs nothing: the depth clear has just fenced the RDP, so the
+    // buffer switch has nothing to wait for. What it costs instead is that
+    // "over the top" has to be enforced by depth rather than by draw order,
+    // which is what scene_begin_2d_depth is.
+    if (perf_part_enabled(PerfPart_HudEarly))
+    {
+        perf_begin(PerfSeg_Draw2D);
+        scene_begin_2d_depth();
+        game_draw_2d();
+        scene_end_2d_depth();
+        perf_end(PerfSeg_Draw2D);
+    }
+
     perf_begin(PerfSeg_Draw3D);
     switch (state->currentScreen)
     {
@@ -202,10 +247,18 @@ void game_draw()
 
     perf_end(PerfSeg_Draw3D);
 
-    // Then the 2D pass, over the top.
-    perf_begin(PerfSeg_Draw2D);
-    scene_begin_2d();
+    if (!perf_part_enabled(PerfPart_HudEarly))
+    {
+        perf_begin(PerfSeg_Draw2D);
+        scene_begin_2d();
+        game_draw_2d();
+        perf_end(PerfSeg_Draw2D);
+    }
+}
 
+// Everything the frame draws in 2D, in whichever order game_draw is running it.
+static void game_draw_2d(void)
+{
     // The HUD is a switch of its own: it is a couple of dozen glyphs and two
     // filled rectangles, which sounds like nothing and is a texture load per
     // glyph. The overlay below is always drawn -- it is the thing holding the
@@ -271,6 +324,36 @@ void game_draw()
             rdpq_mode_zbuf(false, false);
             rdpq_mode_alphacompare(1);
             break;
+        case PerfProbe_Block:
+            // The same rectangle, replayed from a block instead of written
+            // straight into the queue. Everything else about the frame is
+            // identical to PerfProbe_Rect, so the difference between the two
+            // rows is what calling a block after t3d costs.
+            if (!probeBlock)
+            {
+                rspq_block_begin();
+                rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
+                rdpq_fill_rectangle(0, 0, 2, 2);
+                probeBlock = rspq_block_end();
+            }
+            rspq_block_run(probeBlock);
+            rdpq_set_mode_standard();
+            rdpq_mode_zbuf(false, false);
+            rdpq_mode_alphacompare(1);
+            break;
+        case PerfProbe_Syncs:
+            // The other half: the drain a block's autosync reset provokes,
+            // without a block. If this is what a glyph costs, the fix is about
+            // when the RDP is made to catch up, not about rdpq_font.
+            rdpq_sync_pipe();
+            rdpq_sync_tile();
+            rdpq_sync_load();
+            rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
+            rdpq_fill_rectangle(0, screen_bottom_y(3), 2, screen_bottom_y(1));
+            rdpq_set_mode_standard();
+            rdpq_mode_zbuf(false, false);
+            rdpq_mode_alphacompare(1);
+            break;
         case PerfProbe_None:
         default:
             break;
@@ -293,7 +376,6 @@ void game_draw()
                          screen_settings_pal60_available() ? "PAL" : "NTSC",
                          game_studio() ? (int)game_studio()->view : -1);
     }
-    perf_end(PerfSeg_Draw2D);
 }
 
 void game_update_input()

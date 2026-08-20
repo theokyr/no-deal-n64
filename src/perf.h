@@ -59,6 +59,11 @@ typedef enum
     // the wrong thing -- that is the point of the sync -- so this exists only
     // to find out whether it is worth engineering around.
     PerfPart_TileSync,
+    // Whether the HUD is drawn before the set rather than after it. On is the
+    // shipping order; switching it off puts the 2D pass back where it was, so
+    // the two can be measured against each other in one session. See
+    // scene_begin_2d_depth for what the order is worth and why.
+    PerfPart_HudEarly,
     PerfPart_Count
 } PerfPart;
 
@@ -137,7 +142,27 @@ typedef enum
     PerfProbe_SpriteCI4, // the same, but paletted -- so a TLUT is loaded
     PerfProbe_Glyph,     // one character, through rdpq_font
     PerfProbe_GlyphTwo,  // two characters, so the fixed part shows against them
-    PerfProbe_GlyphOther // one character in a second font, a second atlas
+    PerfProbe_GlyphOther, // one character in a second font, a second atlas
+
+    // The two probes that bisect what a glyph does and a sprite does not.
+    //
+    // rdpq_font draws its first glyph of an atlas by replaying a recorded rspq
+    // block (rdpq_font.c: the atlas is uploaded inside rspq_block_begin/end and
+    // run from rdpq_font_render_paragraph). Two things follow from that and
+    // from nothing else in the 2D pass:
+    //
+    //   * a block is *called* on the RSP, which switches the command pointer
+    //     away from the queue t3d has been filling, and
+    //   * rspq_block_run resets rdpq's autosync tracking to "every resource is
+    //     in use" (rdpq_internal.h __rdpq_tracking_state_reset), so the next
+    //     state change emits SYNC_TILE, SYNC_LOAD and SYNC_PIPE together.
+    //
+    // These probes are those two halves on their own: a trivial recorded block
+    // with one rectangle in it, and one rectangle behind all three syncs. If
+    // the block probe costs what a glyph costs, the font is innocent and the
+    // block call is the price; if the sync probe does, it is the drain.
+    PerfProbe_Block,     // one rectangle, replayed from an rspq block
+    PerfProbe_Syncs      // one rectangle, behind a full pipe/tile/load drain
 } PerfProbe;
 
 PerfProbe perf_hud_probe(void);

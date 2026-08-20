@@ -10,10 +10,11 @@
 
 // Tiny3D setup shared by every screen that draws 3D.
 //
-// Screens do not talk to t3d directly. They call scene_frame_begin() once per
-// frame before drawing (which also clears the framebuffer, so the 2D screens
-// depend on it too), then draw any models, then let their normal rdpq drawing
-// run on top.
+// Screens do not talk to t3d directly. game_draw() calls scene_frame_begin()
+// once per frame, before anything is drawn; a screen's 3D pass then draws its
+// models and its 2D pass its HUD. The clear is the frame's rather than a
+// screen's precisely so that the HUD can be drawn between the two -- see
+// scene_begin_2d_depth.
 
 // Must match the buffer count passed to display_init. Matrices, viewports and
 // skeleton poses are allocated per framebuffer so the CPU cannot overwrite
@@ -28,9 +29,55 @@ void scene_shutdown(void);
 // and before any drawing. This replaces rdpq_attach_clear.
 void scene_frame_begin(color_t clearColor);
 
+// What the frame is cleared to. One colour for every screen: the set is behind
+// all of them, and where the set does not reach, this is the room's shadow.
+#define SCENE_CLEAR_COLOR RGBA32(12, 14, 34, 0xFF)
+
 // Puts rdpq back into the plain 2D state the sprite and text drawing expects.
 // Call after the last model and before drawing the HUD.
 void scene_begin_2d(void);
+
+// The same 2D state, for a HUD drawn *before* the set instead of after it.
+//
+// Why a frame would want that is measured rather than theoretical. rdpq_font
+// uploads its atlas by replaying a recorded rspq block, and running a block
+// switches the RDP's command buffer -- which cannot happen until the RDP has
+// consumed the buffer it is on. Called after the set has been queued, that is
+// a wait for twelve milliseconds of triangles, and it costs this game 5.2 ms
+// of a 20 ms frame with the CPU stalled and the RDP then idle. Called between
+// the depth clear (which already fences the RDP) and the first model, it costs
+// nothing at all.
+//
+// Drawing the HUD first means "on top" can no longer be draw order, so it is
+// depth instead: every pixel the HUD writes claims the nearest depth there is
+// and writes it, and the set that follows fails the depth test against it.
+// Glyph pixels that fail the alpha compare are discarded before the depth
+// write (RDP_Pipeline: alpha compare is stage 30, depth image write is 35), so
+// only the ink claims depth, not the glyph's box.
+void scene_begin_2d_depth(void);
+
+// Puts the depth bits back, and nothing else.
+//
+// rdpq_font resets the whole render mode from inside its atlas block -- every
+// font type's setup calls rdpq_set_mode_standard() -- which wipes the depth
+// override the early 2D pass depends on. libdragon's own hook for this is the
+// `custom` callback on a font style, which apply_style() calls after the mode
+// setup and before the first glyph rectangle; game.c registers one on every
+// style of every face and it calls this. Touches only the Z bits, so the
+// font's combiner, TLUT and alpha compare survive.
+void scene_2d_depth_reapply(void);
+
+// Restores the render state the set expects: depth test and write back on,
+// depth back to per-pixel. Call after the last HUD primitive.
+void scene_end_2d_depth(void);
+
+// A flat panel behind text, drawn in whichever way the current 2D order needs.
+//
+// Late, over a finished scene, fill mode is four times faster and depth is
+// irrelevant. Early, under the scene, fill mode is useless: it is a different
+// cycle type and writes no depth whatever the Z bits say, so the panel would
+// be painted straight over by the set. This picks.
+void scene_slab(int x0, int y0, int x1, int y1, color_t color);
 
 T3DViewport *scene_viewport(void);
 
