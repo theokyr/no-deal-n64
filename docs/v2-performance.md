@@ -673,26 +673,70 @@ validator (`rdpq_debug_start()`), which the crash handler asks for by name. It
 is far too slow to leave on, so it wants a build flag rather than a runtime
 switch.
 
-### Not measured at all, from the presentation pass (2026-08-20)
+### Measured, from the presentation pass (2026-08-20)
 
-A pass over how the game reads landed several things and priced none of them.
-They are listed here rather than in section 4 for that reason.
+A pass over how the game reads added a second light, panels, button glyph
+rows and four menu framings. Two sweep passes on a PAL console, agreeing:
 
-- **The second light.** `PerfPart_Light`. t3d lights per vertex on the RSP, so a
-  fill light is paid on every vertex of every model in shot -- the only change
-  in this game's presentation charged by the vertex rather than by the pixel.
-  It is on by default on the strength of the picture alone. If a console session
-  comes back short, this is the first row to read and the first switch to throw.
-- **The 2D pass grew.** Panels behind every heading and both corner status
-  lines, a gold rule on each, a caret on the grid cursor, and a row of button
-  glyphs on every screen. All of it is inside `PerfPart_Slabs`, `_Caption`,
-  `_Status` and `_Heading`, which the sweep already walks, so the rows exist --
-  they have simply never been read with this content in them. A glyph row is one
-  texture load and a handful of textured rectangles, and section 7's ladder says
-  a CI4 sprite costs nothing; that is a prediction, not a measurement.
-- **The extra shots.** Four menu framings and a second offer-table framing are
-  camera positions, so they cost whatever the set costs from where they stand.
-  The crane over the case wall is the widest shot the menu has ever had.
+| wide grid, PAL 50 Hz | µs of work | Δ | rdp busy |
+|---|---:|---:|---:|
+| baseline | 14 066 / 14 080 | — | 17 065 / 17 052 |
+| no fill light | 14 166 / 14 277 | **−100 / −197** | 17 019 / 17 025 |
+| no hud | 12 421 / 12 381 | +1 645 / +1 699 | 15 072 / 15 126 |
+| no slabs | 13 470 / 13 415 | +596 / +665 | 16 952 / 16 951 |
+| no caption | 13 085 / 13 227 | +981 / +853 | 16 682 / 16 609 |
+| no status | 13 552 / 13 553 | +514 / +527 | 16 761 / 16 743 |
+| no heading | 13 275 / 13 327 | +791 / +753 | 16 287 / 16 311 |
+
+**The second light is free.** Switching it off makes the frame *slower* by
+a hundred to two hundred microseconds, which is this sweep's noise floor —
+`no tilesync`, a row known to be worth about 160 µs, reads −193 and −197 in
+the same passes. t3d lighting per vertex on the RSP was the one thing in
+this pass charged by the vertex rather than by the pixel, and on this set
+it does not show. It stays on, and `PerfPart_Light` stays for the day
+somebody puts more vertices on screen.
+
+**The whole HUD is 1.7 ms** and the four rows above it sum to more than
+that because they overlap: `no slabs` takes the panels out from under the
+caption, the status lines and the heading alike.
+
+### What the menu cost, and what it taught
+
+The menu is not in the sweep — it sweeps the wide grid — and it is the shot
+with the least headroom, so it is where this pass went wrong. A PAL console
+had it at 47.5–49.9 fps against 49.92 everywhere else. The pre-pass commit,
+built in a worktree and uploaded to the same console, held 20 031 µs on
+every report with its 2D pass at 1.3 ms; the new one was at 2.7–7.2.
+
+**The lever is call count, not pixels**, and it is the same mechanism as
+section 6a one level down:
+
+- Every `rdpq_text_*` call replays `rdpq_font`'s atlas block, and a block
+  replayed with anything queued for the RDP waits for it. Three list rows
+  were three of those; a prompt row was one per label.
+- Every panel ends with a full `rdpq_set_mode_standard`, and rdpq's
+  autosync brackets a mode change with a pipeline sync — another drain.
+  Five decorative rectangles were five.
+
+Measured at each step, on the console: 2.7–7.2 ms of 2D, then 2.5–4.9 with
+the slabs batched behind one mode change (`scene_slab_begin`/`_at`/`_end`),
+then 2.2–4.3 with the list in one text call, then 1.9–3.9 with the prompt
+row on fixed tab stops in one call, then **1.7–2.8 with the screen's panels
+grouped — and 20 031 µs on every report.**
+
+Two things also came out rather than being optimised. The heading panels
+were a fixed two-hundred-pixel rectangle across the top left of every shot
+in the game, and the menu's card was 142 by 178 over half the picture: both
+were judged on a television and neither was worth what it covered, before
+either was worth what it cost.
+
+### Still not measured, from the presentation pass
+
+- **The extra shots.** Four menu framings and a second offer-table framing
+  are camera positions, so they cost whatever the set costs from where they
+  stand. The crane over the case wall is the widest shot the menu has ever
+  had. The menu holds 49.92 on all four, which bounds them without pricing
+  them.
 
 ### Not looked at by anybody, anywhere, from the second pass
 

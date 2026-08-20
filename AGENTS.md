@@ -230,6 +230,16 @@ colour multiplied by the glyph's alpha, and nothing puts the standard combiner
 back, so a sprite drawn after any text comes out as a flat silhouette in that
 text's colour. The first build of this drew ten perfectly shaped grey buttons.
 
+**The 2D pass is priced by how many calls it makes, not by how many pixels it
+fills.** Every `rdpq_text_*` call replays `rdpq_font`'s atlas block, and every
+panel ends with a full `rdpq_set_mode_standard` that rdpq's autosync brackets
+with a pipeline sync; both drain the RDP of whatever is queued. On a PAL console
+this took the menu from 49.92 fps to 47.5 for three list rows drawn separately,
+three prompt labels drawn separately and five decorative rectangles. Draw a list
+in one call with newlines, a prompt row in one call on tab stops
+(`ui_prompt_row`), and a screen's panels inside one `ui_panel_group_begin` /
+`_end`. Fill is the cheap half.
+
 **A panel is not a fill rectangle, and `src/ui/panel.c` is the only place that
 knows it.** Fill mode is a different cycle type and writes no depth whatever the
 Z bits say, so a panel drawn that way in the early 2D pass is painted straight
@@ -672,12 +682,12 @@ do not assume they are intentional either.
 - **Nearest-first draw order is in the tree, off, and unmeasured.**
   `PerfPart_FrontToBack`. It renders identically under `ares`; nobody knows
   whether it is worth anything.
-- **The presentation pass of 2026-08-20 is emulator-verified and nothing else.**
-  The second light (`PerfPart_Light`), the button glyph rows, the panels behind
-  every heading and status line, the four menu framings and the phone shot were
-  all built and checked under `ares`, which cannot price a frame. The light is
-  the only one of them with a per-vertex cost and it is the one to switch off
-  first if a console session comes back short.
+- **The presentation pass of 2026-08-20 has been on a console and is not a
+  hazard any more.** Two sweep passes: the second light is free (−100 and
+  −197 µs, which is the noise floor), the whole HUD is 1.7 ms, and every camera
+  holds 20 031 µs. What it cost on the way there is in
+  `docs/v2-performance.md` — the menu lost its refresh rate to *call count*,
+  not to pixels, and that is the rule below.
 
 - **The input API is deprecated.** `struct controller_data` /
   `controller_init` / `controller_scan` / `get_keys_down` are what the build
