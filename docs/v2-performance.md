@@ -344,3 +344,69 @@ two points during boot and the answer is **868 KiB**: the set, every model and
 texture, three fonts and the instrument bank together sit in a fifth of a stock
 console's memory. There is no content being left out for want of RAM, and the
 frame is spent in the RDP, which is not a unit that wants more RDRAM.
+
+## 9. What is not landed, and what nobody has looked at
+
+This pass measured a great deal and shipped some of it. The honest ledger, so
+that the next person does not have to reconstruct which claims are backed by a
+television and which are backed by an emulator or by nothing.
+
+### Not landed
+
+- **The 1.7 ms font toll.** Diagnosed to the point of certainty (section 7),
+  attempted, and reverted: a cached-sprite text layer cannot have a transparent
+  background, because the RDP writes coverage into a 16-bit surface's alpha bit.
+  The next attempt should cache text *with* the panel behind it and blit that
+  opaquely, which fits the caption bar and the prize board and not the heading
+  or the corner status lines.
+- **4:3 does not quite hold 50 fps.** The shipping build measures 46.8–49.8 fps
+  on the menu and about 48 on the wide grid. 16:9 letterbox holds vsync with
+  4.3 ms spare; plain 4:3 is roughly half a millisecond short on the heaviest
+  shots, and the font toll is more than that on its own.
+- **The sweep's per-part rows are at their ceiling** (section 7). Anything that
+  saves more than about a millisecond drops the frame clean through to 12–14 ms
+  and reads the same as everything else below the cliff. A sweep run in 16:9
+  BOX, or on an NTSC console, would restore the resolution — nobody has done it.
+
+### Measured on hardware
+
+Frame times and every sweep table; the antialiasing saving; both widescreen
+modes' cost; the bone and pose reductions; the matrix batching; the tile syncs
+being worth nothing. These are the numbers in this document.
+
+### Verified only under `ares`
+
+- **The settings screen's 16:9 layout.** The list, the help line and the prompt
+  were checked in the emulator at 320×180 and do not collide. The menu and the
+  high-scores screen at 180 lines were never looked at, in either place.
+- **The Expansion Pak's preloaded audio.** The preload path certainly *ran* on
+  the console — every hardware session since it landed had the pak fitted and
+  booted cleanly, and an unlucky file would have asserted at boot — but the
+  `expansion:` line that says which branch it took has only been read out of an
+  emulator log. The no-pak path is the pre-existing streaming behaviour and is
+  unchanged, but has not been run since, because the pak was never removed.
+
+### Not looked at by anybody, anywhere
+
+- **How widescreen actually looks on a television.** Both 16:9 modes are correct
+  by construction and were measured for cost, but the anamorphic one depends
+  entirely on what the set does with a 4:3 signal it has been told to stretch,
+  and that is not a thing an emulator or a screenshot can answer.
+- **What turning the antialiasing off costs the picture.** It is 4.6 ms and it
+  is off by default on the strength of the measurement alone. The `Smoothing`
+  row exists precisely so the two can be compared on a CRT, and they have not
+  been.
+- **The low-poly show model at the value boards.** 120 triangles against 299,
+  fifty pixels tall. The emulator captures that were meant to check it landed on
+  the wrong cameras twice and it was never re-checked.
+- **PAL60 together with either widescreen mode.** Both are runtime settings and
+  neither knows about the other; there is no reason to expect trouble and no
+  evidence there is none.
+
+### Debug-only paths, correct enough to measure and not to ship behind
+
+The profiler's probes draw deliberately wrong things — a rectangle in a mode
+that may not suit it, an atlas window with its sync removed, the HUD switched
+off. They are reachable only from the `L` overlay or a `SWEEP=1` build. The
+autoplay demo also cycles the video mode every fifteen seconds, which is a
+demonstration behaviour and not a game one.

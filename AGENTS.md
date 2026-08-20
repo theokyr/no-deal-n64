@@ -508,6 +508,18 @@ running ROM does not.
 Real defects still in the tree. Do not "helpfully" paper over them mid-task, but
 do not assume they are intentional either.
 
+- **Four presentation changes have never been looked at on a television.** They
+  are measured, they are correct by construction, and nobody has seen them: both
+  widescreen modes (the anamorphic one depends entirely on what a set does with
+  a stretched 4:3 signal), the antialiasing being off by default, the low-poly
+  show model at the value boards, and PAL60 combined with either widescreen
+  mode. `docs/v2-performance.md` section 9 is the full ledger of what is backed
+  by hardware, what by an emulator, and what by nothing.
+- **4:3 does not quite hold 50 fps** — about 48 on the wide grid, against 49.92
+  in 16:9 letterbox. The largest single thing in the way is a 1.7 ms toll on the
+  first `rdpq_font` render of each frame, which was diagnosed, attempted and
+  reverted; the constraint that defeated it is in section 7.
+
 - **The input API is deprecated.** `struct controller_data` /
   `controller_init` / `controller_scan` / `get_keys_down` are what the build
   warns about, and they are the only warnings left. Migrating to `joypad_*` is
