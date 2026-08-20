@@ -11,6 +11,7 @@
 #include "video.h"
 #include "scene/scene.h"
 #include "audio/sound.h"
+#include "ui/prompt.h"
 #include "screens/screen_settings.h"
 
 State *state;
@@ -96,6 +97,9 @@ void game_init()
     timer_init();
 
     game_load_fonts();
+    // The controller glyph atlas, beside the fonts and for the same reason:
+    // every screen draws prompts and none of them owns the sprite.
+    ui_prompt_init();
     probeSprite = sprite_load("rom://cursor.sprite");
     probeSpriteCI4 = sprite_load("rom://case.sprite");
 

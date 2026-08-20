@@ -248,6 +248,19 @@ void scene_end_2d_depth(void)
     rdpq_mode_zoverride(false, 0.0f, 0);
 }
 
+void scene_2d_restore(void)
+{
+    if (twoDepth)
+    {
+        apply_2d_depth_state();
+        return;
+    }
+
+    rdpq_set_mode_standard();
+    rdpq_mode_zbuf(false, false);
+    rdpq_mode_alphacompare(1);
+}
+
 void scene_slab(int x0, int y0, int x1, int y1, color_t color)
 {
     if (twoDepth)
@@ -269,9 +282,7 @@ void scene_slab(int x0, int y0, int x1, int y1, color_t color)
     // Back to the state the text drawing expects. The fill mode above is a
     // different cycle type, and leaving it set turns every glyph after it into
     // a solid rectangle.
-    rdpq_set_mode_standard();
-    rdpq_mode_zbuf(false, false);
-    rdpq_mode_alphacompare(1);
+    scene_2d_restore();
 }
 
 // --- Models ---------------------------------------------------------------

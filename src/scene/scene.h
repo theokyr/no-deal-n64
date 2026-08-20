@@ -78,6 +78,17 @@ void scene_end_2d_depth(void);
 // not write. See studio_draw_shell.
 void scene_set_depth(bool compare, bool write);
 
+// Puts the 2D pass back into the state a sprite or a panel expects, whichever
+// order it is running in -- the depth-claiming one or the plain one.
+//
+// It is not paranoia. `rdpq_font` sets its own combiner from inside its atlas
+// block (a monochrome face is drawn as the style's colour multiplied by the
+// glyph's alpha), and it does not put the standard one back. A sprite drawn
+// after a line of text therefore comes out as a silhouette in whatever colour
+// that text was -- the button glyphs arrived flat grey, which is the dim style
+// wearing the atlas's shape.
+void scene_2d_restore(void);
+
 // A flat panel behind text, drawn in whichever way the current 2D order needs.
 //
 // Late, over a finished scene, fill mode is four times faster and depth is
