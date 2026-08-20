@@ -45,6 +45,27 @@ VideoAspect video_aspect(void);
 const char *video_aspect_name(VideoAspect aspect);
 void video_set_aspect(VideoAspect aspect);
 
+// Draw into a narrower raster without changing the shape of the picture.
+//
+// The VI computes its horizontal scale from the framebuffer's own width and
+// stretches whatever it is given into the same picture area, so a 288-wide
+// buffer fills the screen a 320-wide one does. Ten per cent fewer pixels, for
+// ten per cent less horizontal resolution -- which on a fill-bound frame is
+// the largest lever left, and on a television is a softer picture.
+//
+// Not a VideoAspect, deliberately: the settings screen cycles the aspect enum
+// and this is not a shape, it is a sharpness. It exists to be measured before
+// anybody decides whether it is worth offering.
+//
+// **The 2D layout is not adjusted for it and will not be until it has a
+// number.** Every HUD coordinate in this game was written against a 320-wide
+// raster, and the attach scissor silently clips whatever runs past 288 -- the
+// corner status line at x=234 loses its last two characters, which an ares
+// capture shows plainly. Reachable only from the sweep for that reason.
+void video_set_raster_narrow(bool narrow);
+bool video_raster_narrow(void);
+int video_width(void);
+
 // The framebuffer the game is currently drawing into. Width never changes.
 int video_height(void);
 

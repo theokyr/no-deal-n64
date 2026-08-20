@@ -95,6 +95,12 @@ typedef enum
     // its 76 800 pixels writes two bytes of depth that nobody reads. Off:
     // first and writing, which is where it was.
     PerfPart_ShellLast,
+
+    // The order the set is drawn in. On: nearest first, so the depth test
+    // rejects a covered pixel before it is written. Off: the order it grew in,
+    // which is roughly back to front and therefore the worst one for a frame
+    // that pays for every pixel twice over.
+    PerfPart_FrontToBack,
     PerfPart_Count
 } PerfPart;
 

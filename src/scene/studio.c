@@ -1231,19 +1231,10 @@ static void studio_draw_shell(Studio *pStudio)
     if (last || !depth) scene_set_depth(true, true);
 }
 
-void studio_draw(Studio *pStudio)
+// The groups studio_draw puts on screen, so that the order they go in can be a
+// list rather than a hundred lines repeated twice.
+static void draw_boards(Studio *pStudio)
 {
-    if (!pStudio || !pStudio->ready) return;
-
-    studio_place_everything(pStudio);
-
-    // Set and dressing first, then the props, then the people. Order is not
-    // load-bearing -- everything is depth-tested and nothing is blended -- but
-    // it keeps material changes grouped. A model with nothing visible in this
-    // view costs one early return inside scene_model_draw_all.
-    // The shell is drawn last now, so it is not here. See the note at the end.
-    if (!perf_part_enabled(PerfPart_ShellLast)) studio_draw_shell(pStudio);
-
     draw_part(pStudio, StudioModel_ValueBoard, PerfPart_Boards);
     if (perf_part_enabled(PerfPart_Values))
     {
@@ -1251,8 +1242,10 @@ void studio_draw(Studio *pStudio)
                                     &pStudio->placements[StudioModel_ValueSlot],
                                     select_value_slot, pStudio);
     }
-    draw_part(pStudio, StudioModel_BankerOffice, PerfPart_People);
+}
 
+static void draw_cases(Studio *pStudio)
+{
     draw_part(pStudio, StudioModel_CaseClosed, PerfPart_Cases);
     draw_part(pStudio, StudioModel_CaseReveal, PerfPart_Reveal);
     if (perf_part_enabled(PerfPart_Numbers))
@@ -1261,7 +1254,10 @@ void studio_draw(Studio *pStudio)
                                     &pStudio->placements[StudioModel_CaseNumber],
                                     select_case_number, pStudio);
     }
+}
 
+static void draw_props(Studio *pStudio)
+{
     draw_part(pStudio, StudioModel_Table, PerfPart_Props);
     draw_part(pStudio, StudioModel_CaseOpen, PerfPart_Props);
     draw_part(pStudio, StudioModel_Phone, PerfPart_Props);
@@ -1276,24 +1272,60 @@ void studio_draw(Studio *pStudio)
     // the prize coming out of a case during a reveal, so they answer to both
     // switches -- the reveal one is the interesting half, because it is the
     // only part of the set that is on screen for a second at a time.
-    const bool prizes = perf_part_enabled(PerfPart_Props) &&
-                        perf_part_enabled(PerfPart_Reveal);
-    if (prizes)
-    {
-        draw_model(pStudio, StudioModel_CashSmall);
-        draw_model(pStudio, StudioModel_CashMedium);
-        draw_model(pStudio, StudioModel_CashLarge);
-        draw_model(pStudio, StudioModel_TrashSpoon);
-        draw_model(pStudio, StudioModel_TrashPencil);
-        draw_model(pStudio, StudioModel_TrashDuck);
-        draw_model(pStudio, StudioModel_TrashApple);
-        draw_model(pStudio, StudioModel_TrashBanana);
-    }
+    if (!perf_part_enabled(PerfPart_Props) || !perf_part_enabled(PerfPart_Reveal)) return;
 
+    draw_model(pStudio, StudioModel_CashSmall);
+    draw_model(pStudio, StudioModel_CashMedium);
+    draw_model(pStudio, StudioModel_CashLarge);
+    draw_model(pStudio, StudioModel_TrashSpoon);
+    draw_model(pStudio, StudioModel_TrashPencil);
+    draw_model(pStudio, StudioModel_TrashDuck);
+    draw_model(pStudio, StudioModel_TrashApple);
+    draw_model(pStudio, StudioModel_TrashBanana);
+}
+
+static void draw_people(Studio *pStudio)
+{
     draw_part(pStudio, StudioModel_Host, PerfPart_People);
     draw_part(pStudio, StudioModel_ShowModel, PerfPart_People);
     draw_part(pStudio, StudioModel_ShowModelFar, PerfPart_People);
     draw_part(pStudio, StudioModel_Banker, PerfPart_People);
+}
+
+void studio_draw(Studio *pStudio)
+{
+    if (!pStudio || !pStudio->ready) return;
+
+    studio_place_everything(pStudio);
+
+    // Order used not to be load-bearing -- everything is depth-tested and
+    // nothing is blended -- and it is now, because a covered pixel is only
+    // free if something has already claimed its depth. Nearest first is
+    // therefore the cheap order and the one the game grew into, which put the
+    // room first and the host last, is the expensive one.
+    //
+    // Two constraints survive the reordering. The banker's office has to be
+    // drawn before the shell, because the wall covers it by being nearer
+    // rather than by being drawn later. And the shell is last of everything;
+    // see studio_draw_shell.
+    if (!perf_part_enabled(PerfPart_ShellLast)) studio_draw_shell(pStudio);
+
+    if (perf_part_enabled(PerfPart_FrontToBack))
+    {
+        draw_people(pStudio);
+        draw_props(pStudio);
+        draw_cases(pStudio);
+        draw_boards(pStudio);
+        draw_part(pStudio, StudioModel_BankerOffice, PerfPart_People);
+    }
+    else
+    {
+        draw_boards(pStudio);
+        draw_part(pStudio, StudioModel_BankerOffice, PerfPart_People);
+        draw_cases(pStudio);
+        draw_props(pStudio);
+        draw_people(pStudio);
+    }
 
     // Last of the set proper, because it is the only cutout that overlaps other
     // geometry: with no depth sorting on the RDP, drawing it after everything
