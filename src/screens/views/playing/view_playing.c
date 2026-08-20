@@ -14,7 +14,7 @@ void view_playing_draw(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
 
-    screen_playing_headline("OPEN A CASE", 0);
+    screen_playing_headline("OPEN A CASE");
 
     view_boxes_draw_cursor(pScreenState);
 }

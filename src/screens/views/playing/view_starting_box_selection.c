@@ -87,10 +87,9 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
 
-    const bool pending = pScreenState->pendingBoxIndex >= 0;
-    screen_playing_headline("PICK YOUR CASE", pending ? 1 : 0);
+    screen_playing_headline("PICK YOUR CASE");
 
-    if (pending)
+    if (pScreenState->pendingBoxIndex >= 0)
     {
         rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT, HEADLINE_LINE_BASE,
                          "^01Keeping case %d",

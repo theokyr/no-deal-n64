@@ -8,7 +8,6 @@
 #include "../audio/sound.h"
 #include "../perf.h"
 #include "../ui/money.h"
-#include "../ui/panel.h"
 #include "../fonts.h"
 #include "views/playing/view_starting_box_selection.h"
 #include "views/playing/view_playing.h"
@@ -525,16 +524,18 @@ void screen_playing_draw_3d(ScreenPlayingState *pScreenState)
     if (studio) studio_draw(studio);
 }
 
-// The headline block. The geometry lives in screen_playing.h, because the two
-// views draw their own titles into the same rectangle.
-void screen_playing_headline(const char *title, int lines)
+// The headline. The geometry lives in screen_playing.h, because the two playing
+// views draw their own titles and lines at the same baselines.
+//
+// There is deliberately no panel behind it. One was built, and on a television
+// it turned out to cost more than it bought: a fixed rectangle two hundred
+// pixels wide across the top left of the frame, sitting over the case grid and
+// the crowd on every shot of the game whether the words in it needed the
+// contrast or not. The display face carries a one-pixel outline of its own,
+// which is exactly what it is for, and `lines` survives only as a shape
+// argument so the call sites keep saying what they draw.
+void screen_playing_headline(const char *title)
 {
-    static const int bottomFor[3] = {HEADLINE_TITLE_BASE + 8, HEADLINE_LINE_BASE + 8,
-                                     HEADLINE_LINE2_BASE + 10};
-    if (lines < 0) lines = 0;
-    if (lines > 2) lines = 2;
-
-    ui_panel(HEADLINE_LEFT, HEADLINE_TOP, HEADLINE_RIGHT, bottomFor[lines]);
     if (!perf_part_enabled(PerfPart_Heading)) return;
     rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT, HEADLINE_TITLE_BASE,
                      "^00%s", title);
@@ -563,7 +564,7 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         {
             const NoDealBox *revealed = &game->boxes[pScreenState->revealedBoxIndex];
 
-            screen_playing_headline("CASE", 1);
+            screen_playing_headline("CASE");
             rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT + 76,
                              HEADLINE_TITLE_BASE, "^01%d", revealed->number);
 
@@ -586,23 +587,23 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         {
             char offer[24];
             money_format(offer, sizeof(offer), (int)game->bankerOffer);
-            screen_playing_headline("THE OFFER", 2);
+            screen_playing_headline("THE OFFER");
             rdpq_text_printf(NULL, FONT_SIZE_H1, SCREEN_SAFE_LEFT,
                              HEADLINE_LINE2_BASE, "^03%s", offer);
         }
         else if (screen_playing_banker_ringing(pScreenState))
         {
-            screen_playing_headline("THE PHONE", 0);
+            screen_playing_headline("THE PHONE");
         }
         else
         {
-            screen_playing_headline("THE BANKER", 0);
+            screen_playing_headline("THE BANKER");
         }
         break;
     case View_FinalBoxReveal:
     {
         const NoDealBox *playerBox = nodeal_player_box(game);
-        screen_playing_headline("YOUR CASE", 1);
+        screen_playing_headline("YOUR CASE");
 
         if (playerBox)
         {
@@ -629,7 +630,7 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         // Anton is a 28px display face, so a heading and the line under it need
         // more than eighteen pixels between them -- at the first attempt the
         // caption and the figure sat on top of each other.
-        screen_playing_headline("GAME OVER", 2);
+        screen_playing_headline("GAME OVER");
 
         if (game->outcome == NoDealOutcome_DealAccepted)
         {

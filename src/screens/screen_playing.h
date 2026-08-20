@@ -85,27 +85,24 @@ GridLayout screen_playing_grid(void);
 // the player's own. Indexed by slot, which is also the box index.
 void screen_playing_selectable(const ScreenPlayingState *pScreenState, bool *out);
 
-// The headline block: a panel at the top left of the frame, a heading in the
-// display face, and room for up to two lines under it.
+// The headline: a heading in the display face at the top left of the frame,
+// with room for up to two lines under it.
 //
-// The panel is the point of it. The reveal camera is close enough that the
-// left value board fills the first sixty pixels of the frame, and the case
-// number and its prize were drawn straight over that column of amounts -- two
-// sets of digits in the same place, neither of them readable. The rectangle is
-// a fixed one rather than one measured from the words, because the 2D pass
-// claims depth and therefore has to draw the panel *before* the text it sits
-// behind: its size cannot depend on what has not been laid out yet.
+// It had a panel behind it for one afternoon. That fixed the thing it was built
+// for -- the reveal camera is close enough that the left value board fills the
+// first sixty pixels of the frame, so the case number and its prize were drawn
+// over a column of amounts -- and cost more than it bought, because it is two
+// hundred pixels of the top left of *every* shot in the game and the set is
+// what a player is meant to be looking at. The display face has a one-pixel
+// outline for exactly this job.
 //
-// The geometry is here rather than in the .c because the two playing views
-// draw their own titles and lines into the same rectangle.
-#define HEADLINE_LEFT (SCREEN_SAFE_LEFT - 8)
-#define HEADLINE_RIGHT 214
-#define HEADLINE_TOP 32
+// The geometry is here rather than in the .c because the two playing views draw
+// their own titles and lines at the same baselines.
 #define HEADLINE_TITLE_BASE 58
 #define HEADLINE_LINE_BASE 82
 #define HEADLINE_LINE2_BASE 112
 
-void screen_playing_headline(const char *title, int lines);
+void screen_playing_headline(const char *title);
 
 // Whether the banker beat is still on its first shot -- the phone ringing on
 // the table, before the cut to his office. The camera, the set dressing and
