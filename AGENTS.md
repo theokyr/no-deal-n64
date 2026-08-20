@@ -499,9 +499,22 @@ UNFLoader -b -d                         # attach to a ROM already running
 
 **Run it under a pty** — `script -qec "UNFLoader ..." /dev/null`. Given a plain
 pipe, UNFLoader prints nothing at all and its `-d <file>` writes an empty file,
-which looks exactly like a ROM that is not transmitting. Uploading needs the
-cart back at its own menu, so each build costs a console reset; attaching to a
-running ROM does not.
+which looks exactly like a ROM that is not transmitting.
+
+Uploading needs the cart back at its own menu, which used to cost a walk to the
+console for every build. It does not any more — the ROM listens on the same
+cable and reboots itself to the cart menu on command:
+
+```bash
+make deploy                                  # build, reboot to the menu, upload
+make deploy DEPLOY_FLAGS=--log-seconds=20    # ...and then watch it run
+```
+
+This is verified on an X7, and `docs/devlink.md` has the diagnosis order for
+when it stops working, plus the one bug that cost a power cycle to find
+(libdragon's IPL3 does not fill the boot information block at `0x80000300`).
+Note the loop is cooperative: a ROM that has stopped running cannot be reached,
+and no flashcart can reset the console on its own.
 
 ## Known hazards
 

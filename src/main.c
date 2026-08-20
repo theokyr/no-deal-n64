@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <libdragon.h>
 #include <rdpq.h>
+#include "devlink.h"
 #include "game.h"
 #include "perf.h"
 #include "video.h"
@@ -72,11 +73,23 @@ int main(void)
     // thing that will tell you so.
     game_note_usblog(debug_init_usblog());
 
+    // The same cable, read rather than written: a build can be swapped for the
+    // next one without a hand on the console. See src/devlink.h -- and note
+    // that this has to come after debug_init_usblog(), which is what brings the
+    // USB stack up.
+    devlink_init();
+
     game_init();
 
     while (1)
     {
         surface_t *disp = NULL;
+
+        /* Before the frame, not after it. The wait below is where this game
+           hangs when it hangs at all -- a wedged RDP leaves display_get()
+           blocking forever -- so the heartbeat that tells the watchdog the loop
+           is alive has to be the last thing recorded before entering it. */
+        devlink_poll();
 
         /* Wait for a video frame and grab a render buffer.
 

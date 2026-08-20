@@ -69,6 +69,13 @@ AUTOPLAY ?= 0
 SWEEP ?= 0
 CFLAGS += -DNODEAL_AUTOPLAY=$(AUTOPLAY) -DNODEAL_AUTOSWEEP=$(SWEEP)
 
+# The remote reboot path (src/devlink.h): a ROM that can hand the console back
+# to the flashcart menu when the host asks, so a build can be replaced without
+# anyone walking over to it. On by default -- it costs a few instructions per
+# frame -- and `make DEVLINK=0` builds a ROM with no such path in it at all.
+DEVLINK ?= 1
+CFLAGS += -DNODEAL_DEVLINK=$(DEVLINK)
+
 # Changing a make variable rebuilds nothing, so the flag is recorded in a file
 # and the object that reads it depends on that file. Without this, `make
 # AUTOPLAY=1` after a normal build relinks the previous autoplay.o and produces
@@ -80,6 +87,15 @@ $(AUTOPLAY_STAMP):
 	@rm -f $(BUILD_DIR)/autoplay-*.stamp
 	@touch $@
 $(BUILD_DIR)/autoplay.o: $(AUTOPLAY_STAMP)
+
+# Same trap, same fix: DEVLINK only reaches one object, and changing a make
+# variable rebuilds nothing on its own.
+DEVLINK_STAMP := $(BUILD_DIR)/devlink-$(DEVLINK).stamp
+$(DEVLINK_STAMP):
+	@mkdir -p $(dir $@)
+	@rm -f $(BUILD_DIR)/devlink-*.stamp
+	@touch $@
+$(BUILD_DIR)/devlink.o: $(DEVLINK_STAMP)
 
 # Find all source files recursively
 SRC := $(shell find $(SRC_DIR) -name "*.c")
@@ -353,6 +369,22 @@ emu: $(TARGET).z64
 emu-doctor:
 	@python3 $(EMU) --doctor
 .PHONY: emu-doctor
+
+# --- Hardware -------------------------------------------------------------
+# Uploads to an EverDrive64 X7 over USB, asking the running ROM to hand the
+# console back to the cart menu first so that nobody has to. See docs/devlink.md
+# -- and note that the emulator is not a performance reference (AGENTS.md),
+# which is the whole reason this loop is worth having.
+DEPLOY := tools/deploy.py
+DEPLOY_FLAGS ?=
+
+deploy: $(TARGET).z64
+	python3 $(DEPLOY) --no-build --rom $(TARGET).z64 $(DEPLOY_FLAGS)
+.PHONY: deploy
+
+deploy-doctor:
+	@python3 $(DEPLOY) --doctor
+.PHONY: deploy-doctor
 
 # --- Host tests -------------------------------------------------------------
 # src/logic/ is platform-independent C, so the rules can be tested with the host
