@@ -174,6 +174,17 @@ static void screen_playing_change_view(ScreenPlayingState *pScreenState, Playing
         sound_sting(sound_ending_sting(take));
         sound_play_at(SoundFx_Cheer, take >= 10000 ? 1.0f : 0.82f,
                       take >= 10000 ? 0.95f : 0.5f);
+
+        // The result goes on the session board. Here rather than anywhere else
+        // for the same reason the ending sting is: this is the one place that
+        // has already worked out what the player actually walks away with,
+        // which neither the rules' outcome flag nor the case alone can say.
+        state_record_result(game_state(), (SessionResult){
+            .amount = take,
+            .caseNumber = playerBox ? playerBox->number : 0,
+            .tookDeal = game->outcome == NoDealOutcome_DealAccepted,
+            .junk = playerBox && playerBox->trashName != NULL,
+        });
         break;
     }
     }

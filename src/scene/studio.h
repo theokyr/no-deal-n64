@@ -237,6 +237,13 @@ typedef struct
     // Advances every frame; drives every camera's idle drift.
     float orbit;
 
+    // How far the offer camera is pushed in on the telephone, 0 to 1. It is a
+    // ramp rather than a flag because the beat is skippable: the phone stops
+    // ringing the instant a player presses A, and a framing that switched on
+    // the same frame would be a jump cut inside one shot. Eased over the same
+    // twelve frames a real cut takes.
+    float phoneShot;
+
     StudioDressing dressing;
     bool ready;
 } Studio;

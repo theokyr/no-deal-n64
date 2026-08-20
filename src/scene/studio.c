@@ -57,7 +57,13 @@ static const StudioPlacement placements[] = {
     // the left third of the screen: the set is dressed so that what is worth
     // looking at lands in the part of the frame the text leaves alone.
     {StudioModel_Table, {2.9f, 0.0f, -0.9f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
-    {StudioModel_Phone, {2.60f, TABLE_TOP_Y, -0.68f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
+    // A quarter of a unit nearer the camera than the buttons, and a quarter
+    // larger than it was authored. The banker beat opens on this prop for
+    // three quarters of a second, and at its true size from the offer camera
+    // it is a dark object the width of a thumbnail behind the host -- a shot
+    // captioned "that will be the banker" with no visible telephone in it. An
+    // oversized prop is what a television set does about exactly this.
+    {StudioModel_Phone, {2.66f, TABLE_TOP_Y, -0.52f}, {0, -22, 0}, 1.25f, V_STUDIO_FLOOR},
     {StudioModel_Button, {3.12f, TABLE_TOP_Y, -0.54f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
     {StudioModel_Button, {3.42f, TABLE_TOP_Y, -0.66f}, {0, -22, 0}, 1.0f, V_STUDIO_FLOOR},
 
@@ -916,17 +922,48 @@ static void shot_case_reveal(const Studio *pStudio, StudioShot *out)
 
 // C3 OFFER_TABLE: the table, the phone, the two buttons and the host behind
 // them. The player's own case is on the left of this frame.
+//
+// It is two framings, and which one is live is a ramp rather than a switch.
+// The wide one is the offer itself. The tight one is the telephone, for the
+// first shot of the banker beat -- and it exists because from the wide framing
+// the phone is a dark object the size of a thumbnail behind the host, so a beat
+// captioned "that will be the banker" showed a ringing telephone that nobody
+// could find. See Studio.phoneShot for why it eases rather than cuts.
 static void shot_offer_table(const Studio *pStudio, StudioShot *out)
 {
     // High enough to clear the host's head: he plays Present here, which puts
     // an arm above it, and a camera at chest height crops both.
-    out->eye[0] = 3.25f + drift(pStudio, 0.06f, 0.6f);
-    out->eye[1] = 1.86f + drift(pStudio, 0.03f, 2.2f);
-    out->eye[2] = 2.70f;
-    out->target[0] = 2.35f;
-    out->target[1] = 0.98f;
-    out->target[2] = -0.75f;
-    out->fov = 52.0f;
+    StudioShot wide;
+    wide.eye[0] = 3.25f;
+    wide.eye[1] = 1.86f;
+    wide.eye[2] = 2.70f;
+    wide.target[0] = 2.35f;
+    wide.target[1] = 0.98f;
+    wide.target[2] = -0.75f;
+    wide.fov = 52.0f;
+
+    // In on the handset, with the host at the left edge of the frame -- it is
+    // his telephone and the shot is better for having a person in it.
+    StudioShot phone;
+    phone.eye[0] = 2.05f;
+    phone.eye[1] = 1.58f;
+    phone.eye[2] = 1.42f;
+    phone.target[0] = 2.62f;
+    phone.target[1] = 0.90f;
+    phone.target[2] = -0.48f;
+    phone.fov = 42.0f;
+
+    // ramp() rather than ease(): same smoothstep, and it is declared above.
+    const float t = ramp(pStudio->phoneShot, 0.0f, 1.0f);
+    for (int i = 0; i < 3; ++i)
+    {
+        out->eye[i] = wide.eye[i] + (phone.eye[i] - wide.eye[i]) * t;
+        out->target[i] = wide.target[i] + (phone.target[i] - wide.target[i]) * t;
+    }
+    out->fov = wide.fov + (phone.fov - wide.fov) * t;
+
+    out->eye[0] += drift(pStudio, 0.06f, 0.6f);
+    out->eye[1] += drift(pStudio, 0.03f, 2.2f);
 }
 
 // C4 BANKER_CUTAWAY: the one camera with a scripted move rather than a drift.
@@ -1325,6 +1362,20 @@ void studio_update(Studio *pStudio)
 
     pStudio->orbit += 0.004f;
     if (pStudio->orbit > 2.0f * (float)M_PI) pStudio->orbit -= 2.0f * (float)M_PI;
+
+    // The offer camera's push-in on the telephone, at the rate a cut runs at.
+    const float phoneTarget = pStudio->dressing.phoneRinging ? 1.0f : 0.0f;
+    const float phoneStep = 1.0f / (float)STUDIO_CUT_FRAMES;
+    if (pStudio->phoneShot < phoneTarget)
+    {
+        pStudio->phoneShot += phoneStep;
+        if (pStudio->phoneShot > 1.0f) pStudio->phoneShot = 1.0f;
+    }
+    else if (pStudio->phoneShot > phoneTarget)
+    {
+        pStudio->phoneShot -= phoneStep;
+        if (pStudio->phoneShot < 0.0f) pStudio->phoneShot = 0.0f;
+    }
 
     if (pStudio->cutFrame < STUDIO_CUT_FRAMES) ++pStudio->cutFrame;
     ++pStudio->viewFrames;
