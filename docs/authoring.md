@@ -223,11 +223,11 @@ it.
 ## The banker's outline comes off a rig, not off a grid
 
 `banker.png` is the one texture in `assets/models/` that `make textures` does
-not build. It is painted, at `assets/models/masters/banker_v2.png`, and squashed
+not build. It is painted, at `assets/models/masters/banker.png`, and squashed
 onto its quad by:
 
 ```bash
-make billboard MASTER=banker_v2 DST=banker
+make billboard
 ```
 
 Colour survives that step: the master is quantised to fifteen entries plus

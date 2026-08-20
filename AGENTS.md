@@ -775,7 +775,7 @@ wrong bug here:
   own UVs, at the aspect the game draws it -- look at that before suspecting
   the geometry. See `docs/authoring.md`.
 - **Do not draw a person at 64x64. Paint one big and squash it.** `banker.png`
-  is built from `assets/models/masters/banker_v2.png` by `make billboard`,
+  is built from `assets/models/masters/banker.png` by `make billboard`,
   which is the only place the quad's 1.82x squash is applied; masters are tall
   because the picture is. It is the one texture in `assets/models/` that
   `make textures` does not build, and adding it back to `BUILDERS` would
