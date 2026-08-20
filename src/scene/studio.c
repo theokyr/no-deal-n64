@@ -94,9 +94,17 @@ static const StudioPlacement placements[] = {
     // and stands centre-left, so the model that stayed is the one on the far
     // side of him; during a game they flank the grid and both are needed for
     // the symmetry to read.
-    {StudioModel_ShowModel, {-4.0f, 0.0f, -2.1f}, {0, 28, 0}, 1.0f,
+    //
+    // These two are the *far* mesh: the same character at a hundred and twenty
+    // triangles instead of two hundred and ninety-nine. They stand at the value
+    // boards, about fifty pixels tall, and a console session priced the three
+    // characters at 10.6 ms of a 22.9 ms frame -- of which four milliseconds is
+    // not the RDP, which means it is vertices. The one place a show model is
+    // ever large in frame is the reveal, and that shot draws the full mesh
+    // (studio_place_reveal), so the detail is spent where it can be seen.
+    {StudioModel_ShowModelFar, {-4.0f, 0.0f, -2.1f}, {0, 28, 0}, 1.0f,
      V(WideGrid)},
-    {StudioModel_ShowModel, {4.0f, 0.0f, -2.1f}, {0, -28, 0}, 1.0f,
+    {StudioModel_ShowModelFar, {4.0f, 0.0f, -2.1f}, {0, -28, 0}, 1.0f,
      V(Menu) | V(WideGrid)},
 
     // The banker's window, cut into the left wall: the office backdrop sits
@@ -229,6 +237,7 @@ static const char *const modelPaths[StudioModel_Count] = {
     [StudioModel_Button] = "rom:/button.t3dm",
     [StudioModel_Host] = "rom:/host.t3dm",
     [StudioModel_ShowModel] = "rom:/showmodel.t3dm",
+    [StudioModel_ShowModelFar] = "rom:/showmodel_far.t3dm",
     [StudioModel_Banker] = "rom:/banker.t3dm",
     [StudioModel_BankerOffice] = "rom:/bankeroffice.t3dm",
     [StudioModel_CashSmall] = "rom:/cash_s.t3dm",
@@ -642,7 +651,10 @@ static int placement_count_for(StudioModelId model)
 
     // The reveal props are placed by studio_place_reveal rather than by a row
     // in the table, because where they go depends on which case is opening.
-    if (model == StudioModel_CaseReveal || model == StudioModel_PopBurst)
+    // The full-detail show model is one of them now: she has no row of her own
+    // and exists only for the one shot she is close enough to be worth it in.
+    if (model == StudioModel_CaseReveal || model == StudioModel_PopBurst ||
+        model == StudioModel_ShowModel)
     {
         return 1;
     }
@@ -706,6 +718,8 @@ bool studio_init(Studio *pStudio)
                      &pStudio->hostIdle, "Idle", true);
     scene_anim_start(&pStudio->models[StudioModel_ShowModel],
                      &pStudio->showModelIdle, "Idle", true);
+    scene_anim_start(&pStudio->models[StudioModel_ShowModelFar],
+                     &pStudio->showModelFarIdle, "Idle", true);
     scene_anim_start(&pStudio->models[StudioModel_Phone],
                      &pStudio->phoneRing, "Ring", true);
     scene_anim_start(&pStudio->models[StudioModel_Banker],
@@ -732,6 +746,7 @@ void studio_free(Studio *pStudio)
 
     scene_anim_stop(&pStudio->hostIdle);
     scene_anim_stop(&pStudio->showModelIdle);
+    scene_anim_stop(&pStudio->showModelFarIdle);
     scene_anim_stop(&pStudio->phoneRing);
     scene_anim_stop(&pStudio->bankerIdle);
     scene_anim_stop(&pStudio->caseOpen);
@@ -1090,11 +1105,20 @@ void studio_update(Studio *pStudio)
             scene_anim_update(&pStudio->hostIdle, heavyDelta);
             scene_model_pose_update(&pStudio->models[StudioModel_Host]);
         }
-        if (pStudio->animPhase == 1 &&
-            (revealing || model_in_view(pStudio, StudioModel_ShowModel)))
+        if (pStudio->animPhase == 1)
         {
-            scene_anim_update(&pStudio->showModelIdle, heavyDelta);
-            scene_model_pose_update(&pStudio->models[StudioModel_ShowModel]);
+            // The full mesh only ever appears in the reveal, so outside it
+            // there is no pose worth recalculating.
+            if (revealing)
+            {
+                scene_anim_update(&pStudio->showModelIdle, heavyDelta);
+                scene_model_pose_update(&pStudio->models[StudioModel_ShowModel]);
+            }
+            if (model_in_view(pStudio, StudioModel_ShowModelFar))
+            {
+                scene_anim_update(&pStudio->showModelFarIdle, heavyDelta);
+                scene_model_pose_update(&pStudio->models[StudioModel_ShowModelFar]);
+            }
         }
 
         // The handset only bobs while the banker is on the line. Left running
@@ -1239,6 +1263,7 @@ void studio_draw(Studio *pStudio)
 
     draw_part(pStudio, StudioModel_Host, PerfPart_People);
     draw_part(pStudio, StudioModel_ShowModel, PerfPart_People);
+    draw_part(pStudio, StudioModel_ShowModelFar, PerfPart_People);
     draw_part(pStudio, StudioModel_Banker, PerfPart_People);
 
     // Last, because it is the only cutout that overlaps other geometry: with

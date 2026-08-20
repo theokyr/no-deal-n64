@@ -45,6 +45,7 @@ typedef enum
     StudioModel_Button,
     StudioModel_Host,
     StudioModel_ShowModel,
+    StudioModel_ShowModelFar,
     StudioModel_Banker,
     StudioModel_BankerOffice,
     StudioModel_CashSmall,
@@ -171,6 +172,7 @@ typedef struct
     // at fifty pixels tall nobody will ever notice.
     SceneAnim hostIdle;
     SceneAnim showModelIdle;
+    SceneAnim showModelFarIdle;
     SceneAnim phoneRing;
     SceneAnim bankerIdle;
     SceneAnim caseOpen;
