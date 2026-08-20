@@ -6,6 +6,8 @@
 #include "../fonts.h"
 #include "../rendering.h"
 #include "../scene/scene.h"
+#include "../ui/panel.h"
+#include "../ui/prompt.h"
 
 // The rows of the settings list. Volume and mute belong here too and are not
 // built yet; see docs/v2-audio.md milestone A6.
@@ -82,14 +84,12 @@ void screen_settings_draw(ScreenSettingsState *pScreenState)
     const bool tall = screen_height() >= SCREEN_HEIGHT;
     const int headingY = tall ? 44 : 32;
     const int listTop = headingY + 26;
-    const int listBottom = screen_bottom_y(26);
+    const int listBottom = screen_bottom_y(UI_PROMPT_BAR_HEIGHT + 8);
 
     // One row's worth of space past the last setting, for the help line.
     int spacing = (listBottom - listTop) / (SettingRow_Count + 1);
     if (spacing > 22) spacing = 22;
     if (spacing < 14) spacing = 14;
-
-    rdpq_text_printf(NULL, FONT_SIZE_H1, SCREEN_SAFE_LEFT, headingY, "^00SETTINGS");
 
     const int top = listTop + spacing / 2;
     // Two columns inside the safe area: the name of the setting, and its
@@ -98,22 +98,23 @@ void screen_settings_draw(ScreenSettingsState *pScreenState)
     // format string cannot know where the right-hand edge is.
     const int labelX = SCREEN_SAFE_LEFT + 22;
     const int valueX = SCREEN_SAFE_LEFT + 108;
-    // The same trick the playing screen uses for its board and caption: a flat
-    // panel behind the words, because the set is dark but not evenly dark, and
-    // a row of text over a lit wall is unreadable exactly where it matters.
-    rdpq_set_mode_fill(RGBA32(10, 12, 28, 0xFF));
-    rdpq_fill_rectangle(12, top - 14, SCREEN_WIDTH - 12,
-                        top + SettingRow_Count * spacing + spacing / 2);
-    rdpq_set_mode_standard();
-    rdpq_mode_zbuf(false, false);
-    rdpq_mode_alphacompare(1);
+    // The same panel the playing screen reads its board and caption against,
+    // and now through the same helper -- which is a fix, not tidying. This was
+    // a hand-rolled rdpq_set_mode_fill, and fill mode is a different cycle type
+    // that writes no depth whatever the Z bits say. The 2D pass runs *before*
+    // the set and depends entirely on depth to stay on top, so this panel was
+    // being painted over by whatever the camera was pointing at. ui_panel picks
+    // the mode that suits the order in force.
+    ui_panel_accent(12, headingY - 28, SCREEN_WIDTH - 12,
+                    top + SettingRow_Count * spacing + spacing / 2);
+    rdpq_text_printf(NULL, FONT_SIZE_H1, SCREEN_SAFE_LEFT, headingY, "^00SETTINGS");
 
     for (int row = 0; row < SettingRow_Count; ++row)
     {
         const int y = top + row * spacing;
         if (pScreenState->cursorPosition == row)
         {
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT, y, "^01->");
+            ui_panel_bar(SCREEN_SAFE_LEFT, y - 11, SCREEN_SAFE_LEFT + 3, y + 1);
         }
 
         if (row == SettingRow_Widescreen)
@@ -193,8 +194,13 @@ void screen_settings_draw(ScreenSettingsState *pScreenState)
                          top + SettingRow_Count * spacing + 2, "^02%s", help);
     }
 
-    rdpq_text_printf(NULL, FONT_SIZE_SMALL, SCREEN_SAFE_LEFT, screen_bottom_y(14),
-                     "^00B  BACK    LEFT/RIGHT  ADJUST    A  TOGGLE");
+    static const UiPrompt prompts[] = {
+        {UiButton_Dpad, "ADJUST"},
+        {UiButton_A, "TOGGLE"},
+        {UiButton_B, "BACK"},
+    };
+    ui_prompt_bar();
+    ui_prompt_row(SCREEN_SAFE_LEFT, screen_bottom_y(UI_PROMPT_BAR_BASELINE), prompts, 3);
 }
 
 void screen_settings_input(ScreenSettingsState *pScreenState, struct controller_data keys)

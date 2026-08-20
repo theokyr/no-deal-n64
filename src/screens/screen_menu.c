@@ -1,14 +1,62 @@
 #include "screen_menu.h"
 #include "../game.h"
 #include "../audio/sound.h"
-#include <rdpq.h>      // Include RDPQ
-#include "../fonts.h" // Include font definitions
+#include <rdpq.h>
+#include "../fonts.h"
 #include "../rendering.h"
+#include "../scene/scene.h"
+#include "../ui/panel.h"
+#include "../ui/prompt.h"
 
+// The host's portrait. Owned by this screen because it is the only thing that
+// draws it, unlike the set and the glyph atlas.
 sprite_t *ferentinos;
 
-// Define font ID (assuming it's 1 as set in game.c)
-// #define FONT_PACIFICO 1 // Removed, using fonts.h
+// The menu is a column down the left of the frame, and the set is what fills
+// the rest of it. That is not decoration: the four menu framings in
+// src/scene/studio.c all put their subject centre or stage right, precisely so
+// that this column has something to sit against rather than over.
+//
+// It also used to be a face floating in the middle of the picture with the
+// title drawn across its chin -- the portrait is 64x64 at y=30 and the display
+// face is 28px on a baseline at y=100, so the two overlapped by twenty pixels.
+#define MENU_PANEL_LEFT 12
+#define MENU_PANEL_RIGHT 154
+#define MENU_ROWS 3
+
+typedef struct
+{
+    int titleBase;
+    int portraitTop;
+    int portraitSize;
+    int firstRow;
+    int rowPitch;
+    int promptBase;
+} MenuLayout;
+
+// Worked out from the height the frame actually has, the way the settings list
+// and the prize board are. In a widescreen mode there are sixty fewer lines,
+// and a layout written down for 240 puts the last row off the bottom of them.
+static MenuLayout menu_layout(void)
+{
+    const bool tall = screen_height() >= SCREEN_HEIGHT;
+
+    MenuLayout out;
+    out.titleBase = tall ? 56 : 44;
+    out.portraitTop = out.titleBase + 8;
+    out.portraitSize = tall ? 64 : 44;
+    out.promptBase = screen_bottom_y(UI_PROMPT_BAR_BASELINE);
+
+    const int listTop = out.portraitTop + out.portraitSize + 14;
+    const int listBottom = screen_bottom_y(UI_PROMPT_BAR_HEIGHT + 8);
+    int pitch = (listBottom - listTop) / MENU_ROWS;
+    if (pitch > 24) pitch = 24;
+    if (pitch < 16) pitch = 16;
+
+    out.rowPitch = pitch;
+    out.firstRow = listTop + pitch / 2;
+    return out;
+}
 
 ScreenMenuState *screen_menu_create()
 {
@@ -17,7 +65,7 @@ ScreenMenuState *screen_menu_create()
 
     screen->cursorPosition = 0;
     screen->cursorPositionMin = 0;
-    screen->cursorPositionMax = 2;
+    screen->cursorPositionMax = MENU_ROWS - 1;
     screen->inspectView = StudioView_Menu;
     return screen;
 }
@@ -75,6 +123,29 @@ void screen_menu_draw_3d(ScreenMenuState *pScreenState)
     if (studio) studio_draw(studio);
 }
 
+// The portrait, in a frame, so it reads as a monitor hanging on the set rather
+// than as a head cut out and stuck on the picture.
+static void screen_menu_draw_portrait(const MenuLayout *layout)
+{
+    if (!ferentinos) return;
+
+    const int x = MENU_PANEL_LEFT + 10;
+    const int y = layout->portraitTop;
+    const int size = layout->portraitSize;
+
+    ui_panel(x - 3, y - 3, x + size + 2, y + size + 2);
+
+    // A sprite blit does not reset the colour combiner and rdpq_font does not
+    // put the standard one back, so a portrait drawn after any text is a
+    // silhouette in that text's colour. Nothing draws before this today; the
+    // restore is here so that stays true of whatever is added tomorrow.
+    scene_2d_restore();
+    rdpq_sprite_blit(ferentinos, x, y, &(rdpq_blitparms_t){
+        .scale_x = (float)size / 64.0f,
+        .scale_y = (float)size / 64.0f,
+    });
+}
+
 void screen_menu_draw(ScreenMenuState *pScreenState)
 {
     // Camera inspection hides the menu. Judging a framing through a title, a
@@ -87,31 +158,42 @@ void screen_menu_draw(ScreenMenuState *pScreenState)
         return;
     }
 
-    // Screen is cleared by rdpq_attach_clear in main loop
-    // graphics_fill_screen(disp, 0x00000000);
+    static const char *const rows[MENU_ROWS] = {"Start Game", "High Scores", "Settings"};
+    const MenuLayout layout = menu_layout();
+    const int cursor = pScreenState ? pScreenState->cursorPosition : 0;
 
-    // Assuming standard RDPQ mode is set in game_draw
+    ui_panel_accent(MENU_PANEL_LEFT, layout.titleBase - 30, MENU_PANEL_RIGHT,
+                    layout.firstRow + (MENU_ROWS - 1) * layout.rowPitch + 8);
 
-    /* Display sprite using RDPQ */
-    if (ferentinos) {
-        rdpq_sprite_blit(ferentinos, 125, 30, NULL);
-    }
+    rdpq_text_printf(NULL, FONT_SIZE_H1, MENU_PANEL_LEFT + 10, layout.titleBase,
+                     "^00NO DEAL");
+    screen_menu_draw_portrait(&layout);
 
-    // Text color is handled by font style (set in game_init)
-    // graphics_set_color(0xFFFFFF, 0x00000000);
-
-    /* Draw text using RDPQ */
-    rdpq_text_printf(NULL, FONT_SIZE_H1, 130, screen_middle_y(100), "^00NO DEAL");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, screen_middle_y(120), "^00Start Game");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, screen_middle_y(140), "^00High Scores");
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, 40, screen_middle_y(160), "^00Settings");
-
-    /* Draw cursor using RDPQ */
-    if (pScreenState != NULL)
+    for (int row = 0; row < MENU_ROWS; ++row)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20,
-                         screen_middle_y(120 + 20 * pScreenState->cursorPosition), "^00->");
+        const int y = layout.firstRow + row * layout.rowPitch;
+        const bool selected = (row == cursor);
+
+        // A bar rather than an arrow. "->" is two glyphs of a proportional
+        // face that have to be positioned by hand and land differently in
+        // every font; a filled rule is exactly where it is put, and it says
+        // "this row" without competing with the word next to it.
+        if (selected)
+        {
+            ui_panel_bar(MENU_PANEL_LEFT + 4, y - 11, MENU_PANEL_LEFT + 7, y + 1);
+        }
+
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, MENU_PANEL_LEFT + 14, y,
+                         selected ? "^01%s" : "^00%s", rows[row]);
     }
+
+    static const UiPrompt prompts[] = {
+        {UiButton_Dpad, "MOVE"},
+        {UiButton_A, "SELECT"},
+        {UiButton_C, "CAMERA"},
+    };
+    ui_prompt_bar();
+    ui_prompt_row(SCREEN_SAFE_LEFT, layout.promptBase, prompts, 3);
 }
 
 void screen_menu_onCheckPressedUp(ScreenMenuState *pScreenState, struct controller_data keys)

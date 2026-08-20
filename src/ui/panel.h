@@ -21,4 +21,17 @@ void ui_panel(int x0, int y0, int x1, int y1);
 // that one line.
 void ui_panel_accent(int x0, int y0, int x1, int y1);
 
+// A solid rule in the accent colour and nothing else. For a selection marker,
+// which wants to be exactly where it is put -- an arrow drawn as two glyphs of
+// a proportional face lands differently in every font and has to be nudged by
+// hand every time one changes.
+void ui_panel_bar(int x0, int y0, int x1, int y1);
+
+// The strip a screen's button prompts are drawn on, against the bottom edge:
+// the same height, colour and gold rule as the playing screen's lower third,
+// so that the four screens agree about where the controls live.
+#define UI_PROMPT_BAR_HEIGHT 30
+#define UI_PROMPT_BAR_BASELINE 12
+void ui_prompt_bar(void);
+
 #endif // UI_PANEL_H
