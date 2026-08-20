@@ -100,6 +100,12 @@ typedef enum
     // rejects a covered pixel before it is written. Off: the order it grew in,
     // which is roughly back to front and therefore the worst one for a frame
     // that pays for every pixel twice over.
+    //
+    // Worth 1.5 ms of work on a PAL console, and almost none of it is RDP: the
+    // busy counter barely moves while the CPU's blocked-on-RSP time falls by
+    // the same 1.5 ms. A depth-rejected pixel still walks the RDP's pipeline,
+    // so the unit still reads as busy -- what it stops doing is writing to
+    // RDRAM, and everything upstream of that bus unblocks.
     PerfPart_FrontToBack,
     PerfPart_Count
 } PerfPart;

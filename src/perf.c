@@ -115,8 +115,6 @@ void perf_init(void)
 {
     memset(&perf, 0, sizeof(perf));
     perf.hudProbe = PerfProbe_Glyph;
-    // Off until a console says it is worth anything. See PerfPart_FrontToBack.
-    perf_part_set(PerfPart_FrontToBack, false);
     perf.lastRspq = acct_get_ticks(ACCT_CAT_RSPQ);
     perf.lastPi = acct_get_ticks(ACCT_CAT_PI);
     perf.lastBusy = *DPC_BUSY & DPC_COUNTER_MASK;
@@ -311,8 +309,7 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_2D_BLOCK (PerfPart_Count + 11)  // one rectangle, out of an rspq block
 #define SWEEP_STEP_2D_SYNCS (PerfPart_Count + 12)  // one rectangle, behind a full drain
 #define SWEEP_STEP_NARROW (PerfPart_Count + 13)    // 288 wide, stretched back out by the VI
-#define SWEEP_STEP_F2B (PerfPart_Count + 14)       // the set drawn nearest first
-#define SWEEP_STEP_COUNT (PerfPart_Count + 15)
+#define SWEEP_STEP_COUNT (PerfPart_Count + 14)
 
 // One step is not a part being taken away but an order being put back, so it
 // reads the other way round from every other row: a negative delta there is a
@@ -345,11 +342,6 @@ static void sweep_apply(void)
     video_set_aspect(VideoAspect_4x3);
     video_set_raster_narrow(false);
     scene_set_antialias(false);
-    // A row that turns something *on* rather than off, so the baseline has to
-    // turn it back off the way it does antialiasing. Nearest-first is a
-    // candidate rather than shipped behaviour: it changes how the set is drawn
-    // and it has no hardware number yet.
-    perf_part_set(PerfPart_FrontToBack, false);
     perf.hudProbe = PerfProbe_Glyph;
     perf.fontWarmup = false;
 
@@ -438,11 +430,6 @@ static void sweep_apply(void)
         video_set_raster_narrow(true);
         snprintf(sweep.label, sizeof(sweep.label), "raster 288");
     }
-    else if (sweep.step == SWEEP_STEP_F2B)
-    {
-        perf_part_set(PerfPart_FrontToBack, true);
-        snprintf(sweep.label, sizeof(sweep.label), "front to back");
-    }
     else if (sweep.step == SWEEP_STEP_AA_ON)
     {
         // The only step that turns something *on*: antialiasing is off by
@@ -487,7 +474,6 @@ void perf_sweep_stop(void)
     video_set_aspect(VideoAspect_4x3);
     video_set_raster_narrow(false);
     scene_set_antialias(false);
-    perf_part_set(PerfPart_FrontToBack, false);
     perf.hudProbe = PerfProbe_Glyph;
     perf.fontWarmup = false;
     sound_suspend(false);
