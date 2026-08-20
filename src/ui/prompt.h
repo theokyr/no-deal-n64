@@ -55,6 +55,13 @@ void ui_prompt_free(void);
 // At most UI_PROMPT_MAX items; anything past that is dropped rather than
 // overrunning the position array.
 #define UI_PROMPT_MAX 6
+
+// How far apart the prompts sit. Fixed columns rather than natural flow, so
+// that the whole row is one text call -- see ui_prompt_row -- and so that the
+// prompts stay put between beats instead of shuffling sideways as the words
+// change. Wide enough for the longest label in the game plus its glyph.
+#define UI_PROMPT_COLUMN 72
+
 void ui_prompt_row(int x, int y, const UiPrompt *items, int count);
 
 // One glyph on its own, top-left positioned rather than on a baseline. For a

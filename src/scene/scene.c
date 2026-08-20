@@ -295,28 +295,45 @@ void scene_2d_restore(void)
     rdpq_mode_alphacompare(1);
 }
 
-void scene_slab(int x0, int y0, int x1, int y1, color_t color)
+void scene_slab_begin(void)
+{
+    // Standard mode with a flat combiner rather than fill mode. It costs four
+    // times the fill -- about 230 us of full-width panel becomes about 900 --
+    // and it is the only way a panel drawn before the set survives it, which is
+    // worth five milliseconds.
+    //
+    // Late, over a finished scene, fill mode is right and the colour is part of
+    // the mode, so there is nothing to set up until there is a rectangle.
+    if (twoDepth) rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+}
+
+void scene_slab_at(int x0, int y0, int x1, int y1, color_t color)
 {
     if (twoDepth)
     {
-        // Standard mode with a flat combiner rather than fill mode. It costs
-        // four times the fill -- about 230 us of full-width panel becomes about
-        // 900 -- and it is the only way a panel drawn before the set survives
-        // it, which is worth five milliseconds.
-        rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
         rdpq_set_prim_color(color);
         rdpq_fill_rectangle(x0, y0, x1, y1);
-        apply_2d_depth_state();
         return;
     }
 
     rdpq_set_mode_fill(color);
     rdpq_fill_rectangle(x0, y0, x1, y1);
+}
 
+void scene_slab_end(void)
+{
     // Back to the state the text drawing expects. The fill mode above is a
     // different cycle type, and leaving it set turns every glyph after it into
-    // a solid rectangle.
+    // a solid rectangle; the flat combiner is subtler and turns every glyph
+    // into a solid rectangle of the last primitive colour.
     scene_2d_restore();
+}
+
+void scene_slab(int x0, int y0, int x1, int y1, color_t color)
+{
+    scene_slab_begin();
+    scene_slab_at(x0, y0, x1, y1, color);
+    scene_slab_end();
 }
 
 // --- Models ---------------------------------------------------------------

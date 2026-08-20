@@ -89,6 +89,21 @@ void scene_set_depth(bool compare, bool write);
 // wearing the atlas's shape.
 void scene_2d_restore(void);
 
+// Several panels for the price of one render-mode change.
+//
+// A slab is cheap to fill and not cheap to *set up*: drawn before the set it
+// has to be standard mode with a flat combiner (fill mode writes no depth), so
+// each one ends by putting the 2D state back with a full rdpq_set_mode_standard
+// -- and rdpq's autosync inserts a pipeline sync around a mode change, which
+// drains the RDP. Five decorative rectangles on the menu therefore cost five
+// drains, which a PAL console measured in milliseconds rather than
+// microseconds.
+//
+// Bracket a group with these and the mode is set once for all of them.
+void scene_slab_begin(void);
+void scene_slab_at(int x0, int y0, int x1, int y1, color_t color);
+void scene_slab_end(void);
+
 // A flat panel behind text, drawn in whichever way the current 2D order needs.
 //
 // Late, over a finished scene, fill mode is four times faster and depth is

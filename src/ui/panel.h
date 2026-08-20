@@ -14,6 +14,13 @@
 // It is gated by PerfPart_Slabs, so the profiler can price every panel in the
 // game at once.
 
+// Several panels for one render-mode change. Every ui_panel* call between a
+// begin and an end shares the setup, which matters because the setup is the
+// expensive half: see scene_slab_begin. Nests, so a helper that groups
+// internally is safe to call inside a group.
+void ui_panel_group_begin(void);
+void ui_panel_group_end(void);
+
 void ui_panel(int x0, int y0, int x1, int y1);
 
 // The same, with a bright rule along its top edge. A lower third reads as a

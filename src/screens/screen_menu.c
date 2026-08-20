@@ -30,6 +30,8 @@ sprite_t *ferentinos;
 // list down one side, rather than a face floating in the middle of the picture
 // with the title drawn across its chin.
 #define MENU_PANEL_LEFT 12
+// The body face's own line height, which rdpq adds to line_spacing.
+#define MENU_ROW_HEIGHT 16
 #define MENU_ROWS 3
 
 typedef struct
@@ -139,6 +141,24 @@ void screen_menu_draw_3d(ScreenMenuState *pScreenState)
 
 // The portrait, in a frame, so it reads as a monitor hanging on the set rather
 // than as a head cut out and stuck on the picture.
+// A frame, not a panel. The sprite is opaque and covers everything a panel
+// behind it would draw, and the frame is what makes the portrait read as a
+// monitor hanging on the set rather than as a head cut out and stuck on the
+// picture. Eight hundred pixels against four thousand nine hundred.
+//
+// The frame and the picture are drawn from two different places on purpose:
+// the frame is a panel and belongs inside this screen's one panel group, and a
+// sprite blit in the middle of that group would put the render mode back and
+// leave the rest of the group drawing in the wrong one.
+static void screen_menu_portrait_frame(const MenuLayout *layout)
+{
+    if (!ferentinos) return;
+    const int x = MENU_PANEL_LEFT + 10;
+    const int y = layout->portraitTop;
+    const int size = layout->portraitSize;
+    ui_panel_frame(x - 3, y - 3, x + size + 2, y + size + 2, 3);
+}
+
 static void screen_menu_draw_portrait(const MenuLayout *layout)
 {
     if (!ferentinos) return;
@@ -147,16 +167,9 @@ static void screen_menu_draw_portrait(const MenuLayout *layout)
     const int y = layout->portraitTop;
     const int size = layout->portraitSize;
 
-    // A frame, not a panel. The sprite is opaque and covers everything a panel
-    // behind it would draw, and the frame is what makes the portrait read as a
-    // monitor hanging on the set rather than as a head cut out and stuck on the
-    // picture. Eight hundred pixels against four thousand nine hundred.
-    ui_panel_frame(x - 3, y - 3, x + size + 2, y + size + 2, 3);
-
     // A sprite blit does not reset the colour combiner and rdpq_font does not
     // put the standard one back, so a portrait drawn after any text is a
-    // silhouette in that text's colour. Nothing draws before this today; the
-    // restore is here so that stays true of whatever is added tomorrow.
+    // silhouette in that text's colour.
     scene_2d_restore();
     rdpq_sprite_blit(ferentinos, x, y, &(rdpq_blitparms_t){
         .scale_x = (float)size / 64.0f,
@@ -180,34 +193,51 @@ void screen_menu_draw(ScreenMenuState *pScreenState)
     const MenuLayout layout = menu_layout();
     const int cursor = pScreenState ? pScreenState->cursorPosition : 0;
 
+    // Both of this screen's panels in one render-mode change: the portrait's
+    // frame and the selection rule. Two changes is two RDP drains, and the
+    // menu is the shot with the least room for them.
+    ui_panel_group_begin();
+    screen_menu_portrait_frame(&layout);
+
+    // A bar rather than an arrow. "->" is two glyphs of a proportional face that
+    // have to be positioned by hand and land differently in every font; a
+    // filled rule is exactly where it is put, and it says "this row" without
+    // competing with the word next to it.
+    const int cursorY = layout.firstRow + cursor * layout.rowPitch;
+    ui_panel_bar(MENU_PANEL_LEFT + 4, cursorY - 11, MENU_PANEL_LEFT + 7, cursorY + 1);
+    ui_panel_group_end();
+
+    screen_menu_draw_portrait(&layout);
     rdpq_text_printf(NULL, FONT_SIZE_H1, MENU_PANEL_LEFT + 10, layout.titleBase,
                      "^00NO DEAL");
-    screen_menu_draw_portrait(&layout);
 
-    for (int row = 0; row < MENU_ROWS; ++row)
-    {
-        const int y = layout.firstRow + row * layout.rowPitch;
-        const bool selected = (row == cursor);
-
-        // A bar rather than an arrow. "->" is two glyphs of a proportional
-        // face that have to be positioned by hand and land differently in
-        // every font; a filled rule is exactly where it is put, and it says
-        // "this row" without competing with the word next to it.
-        if (selected)
-        {
-            ui_panel_bar(MENU_PANEL_LEFT + 4, y - 11, MENU_PANEL_LEFT + 7, y + 1);
-        }
-
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, MENU_PANEL_LEFT + 14, y,
-                         selected ? "^01%s" : "^00%s", rows[row]);
-    }
+    // All three rows in one call, with the selected one switched to the
+    // highlight style by an escape inside the string.
+    //
+    // Three calls is three replays of rdpq_font's atlas block, and a block
+    // replayed with anything queued for the RDP waits for it -- which is the
+    // five-millisecond mechanism in docs/v2-performance.md section 6a, in
+    // miniature and three times over. A PAL console had the menu's 2D pass at
+    // up to seven milliseconds of a twenty millisecond frame; call count is the
+    // lever, not pixels.
+    rdpq_text_printf(&(rdpq_textparms_t){.line_spacing = layout.rowPitch - MENU_ROW_HEIGHT},
+                     FONT_SIZE_BODY, MENU_PANEL_LEFT + 14, layout.firstRow,
+                     "%s%s\n%s%s\n%s%s",
+                     cursor == 0 ? "^01" : "^00", rows[0],
+                     cursor == 1 ? "^01" : "^00", rows[1],
+                     cursor == 2 ? "^01" : "^00", rows[2]);
 
     static const UiPrompt prompts[] = {
         {UiButton_Dpad, "MOVE"},
         {UiButton_A, "SELECT"},
         {UiButton_C, "CAMERA"},
     };
-    ui_prompt_bar();
+    // No strip behind them. It is 320 by 29 of flat-combiner fill -- nine
+    // thousand pixels at four times the cost of a fill-mode rectangle -- and
+    // the menu is the most expensive shot in the game before the HUD is drawn
+    // at all: with the strip in, a PAL console reported 48.6 to 49.9 fps here
+    // and nothing else in the game misses. The bottom of every menu framing is
+    // studio floor, which is the darkest thing on the set.
     ui_prompt_row(SCREEN_SAFE_LEFT, layout.promptBase, prompts, 3);
 }
 

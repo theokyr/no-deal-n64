@@ -59,32 +59,54 @@ void ui_prompt_row(int x, int y, const UiPrompt *items, int count)
     if (!items || count <= 0) return;
     if (count > UI_PROMPT_MAX) count = UI_PROMPT_MAX;
 
-    int glyphX[UI_PROMPT_MAX];
-    int pen = x;
+    // One text call for the whole row, laid out on fixed columns.
+    //
+    // It used to be one call per label, positioned from the pen advance the
+    // previous one returned, which is exact and expensive: every rdpq_text_*
+    // call replays rdpq_font's atlas block, and a block replayed with anything
+    // queued for the RDP waits for it. That is the mechanism in
+    // docs/v2-performance.md section 6a, in miniature and once per label -- and
+    // on a PAL console it was part of the menu's 2D pass costing up to seven
+    // milliseconds of a twenty millisecond frame.
+    //
+    // Fixed columns cost the exactness and buy the call count, and they read
+    // better anyway: the prompts line up between beats instead of shuffling
+    // sideways as the words change. UI_PROMPT_COLUMN is wide enough for the
+    // longest label in the game ("NO DEAL", about thirty-seven pixels) plus a
+    // glyph and its gap.
+    char line[UI_PROMPT_MAX * 12];
+    int16_t tabstops[UI_PROMPT_MAX];
+    int used = 0;
+    int stops = 0;
 
-    // Pass one: the words, which is also what decides where the glyphs go. The
-    // style is set through the layout parameters rather than with a "^02"
-    // escape so that a label is never handled as a format string.
-    const rdpq_textparms_t parms = {.style_id = FONT_STYLE_DIM};
     for (int i = 0; i < count; ++i)
     {
-        glyphX[i] = pen;
-        pen += UI_GLYPH_SIZE;
-
         const char *label = items[i].label;
-        if (label && label[0])
+        if (i > 0)
         {
-            pen += GLYPH_LABEL_GAP;
-            const int bytes = (int)strlen(label);
-            // advance_x is relative to where the text started, not absolute.
-            const rdpq_textmetrics_t metrics =
-                rdpq_text_printn(&parms, FONT_SIZE_SMALL, pen, y, label, bytes);
-            pen += (int)metrics.advance_x;
+            if (used + 1 >= (int)sizeof(line)) break;
+            line[used++] = '\t';
+            // A tab stop is measured from where the text started, and the text
+            // starts one glyph and a gap into the row.
+            tabstops[stops++] = (int16_t)(i * UI_PROMPT_COLUMN + UI_GLYPH_SIZE + GLYPH_LABEL_GAP);
         }
-        pen += ITEM_GAP;
+        for (const char *c = label; c && *c; ++c)
+        {
+            if (used + 1 >= (int)sizeof(line)) break;
+            line[used++] = *c;
+        }
     }
+    line[used] = '\0';
+    tabstops[stops] = 0;
 
-    // Pass two: one upload for the whole row, then a rectangle per glyph.
+    const rdpq_textparms_t parms = {
+        .style_id = FONT_STYLE_DIM,
+        .indent = UI_GLYPH_SIZE + GLYPH_LABEL_GAP,
+        .tabstops = tabstops,
+    };
+    rdpq_text_printn(&parms, FONT_SIZE_SMALL, x, y, line, used);
+
+    // Then one upload for the whole row, and a rectangle per glyph.
     //
     // The mode reset is load-bearing rather than defensive. rdpq_font has just
     // left its own combiner behind -- a monochrome face is the style's colour
@@ -96,6 +118,6 @@ void ui_prompt_row(int x, int y, const UiPrompt *items, int count)
     rdpq_sprite_upload(TILE0, glyphs, NULL);
     for (int i = 0; i < count; ++i)
     {
-        draw_glyph_cell(glyphX[i], y - GLYPH_BASELINE_LIFT, items[i].button);
+        draw_glyph_cell(x + i * UI_PROMPT_COLUMN, y - GLYPH_BASELINE_LIFT, items[i].button);
     }
 }
