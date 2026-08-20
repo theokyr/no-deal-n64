@@ -641,30 +641,56 @@ def trash():
     return image
 
 
+# The banker's billboard is 1.1 Blender units wide and 2.0 tall, and this
+# 64x64 texture is stretched across all of it -- so **a texel is 1.8 times
+# taller than it is wide**, and anything drawn round comes out as an egg.
+#
+# That is why his head was one: a 20x20 circle renders 20 wide and 36 tall. On
+# a television the whole figure read as stretched thin, which is exactly what
+# it was. Everything below is drawn pre-squashed: horizontal sizes as they
+# should look, vertical sizes divided by BANKER_STRETCH.
+BANKER_STRETCH = 1.82
+
+
+def _bstretch(y):
+    """A world-space vertical offset, in texture rows."""
+    return y / BANKER_STRETCH
+
+
 def banker():
     """A silhouette on transparent background -- the cheapest asset in the game.
 
-    He is now holding a handset to his ear, which is the whole point of the
-    shot: the beat before this one is a telephone ringing on the contestant's
-    table, and the cut is supposed to answer it. A silhouette cannot act, so
-    the only way it can say "this is the man on the other end" is for the
-    outline of his head to have a telephone sticking out of it.
+    He is holding a handset to his ear, which is the whole point of the shot:
+    the beat before this one is a telephone ringing on the contestant's table,
+    and the cut is supposed to answer it. A silhouette cannot act, so the only
+    way it can say "this is the man on the other end" is for the outline to
+    have a corner in it that nothing else on this set has -- and what reads at
+    this size is the *elbow*, not the handset. An arm drawn up the side of the
+    torso is a wider torso; a handset drawn over the head is a lumpy head.
     """
     image = new_image(CLEAR)
     draw = ImageDraw.Draw(image)
-    draw.ellipse([22, 4, 42, 24], fill=BLACK)                       # head
-    draw.polygon([(16, 62), (18, 30), (32, 24), (46, 30), (48, 62)], fill=BLACK)
-    draw.polygon([(32, 30), (28, 62), (36, 62)], fill=(30, 28, 36, 255))  # shirt
-    # The arm. What reads at this size is the *elbow*, not the handset: an arm
-    # drawn up the side of the torso is a wider torso, and a handset drawn over
-    # the head is a lumpy head. Both were tried. So the elbow swings out to the
-    # edge of the figure and the forearm comes back up to the ear, which puts a
-    # wedge of daylight between the two and gives the outline a corner in it
-    # that nothing else on this set has.
-    draw.line([(45, 30), (58, 37)], fill=BLACK, width=7)
-    draw.line([(58, 37), (43, 17)], fill=BLACK, width=6)
-    # The handset, across the ear and out past the top of the head.
-    draw.line([(36, 6), (45, 20)], fill=BLACK, width=6)
+
+    # Head: fourteen wide and ten tall, which comes out very slightly taller
+    # than wide once the quad has squashed it.
+    draw.ellipse([25, 4, 39, 14], fill=BLACK)
+    # Shoulders at row 19 and the widest thing on him, tapering slightly to the
+    # feet at 62: a suit, rather than the robe a body that flares downwards
+    # reads as. Thirty texels of shoulder is about a third of the figure's
+    # height in world units, which is a person.
+    draw.polygon([(20, 62), (17, 20), (32, 13), (47, 20), (44, 62)], fill=BLACK)
+    draw.polygon([(32, 21), (29, 62), (35, 62)], fill=(30, 28, 36, 255))  # shirt
+
+    # The arm, out to the elbow and back up to the ear -- and the handset on
+    # the same side as the hand holding it, sticking out past the head.
+    #
+    # Drawn as two narrow tapered bands rather than as wide lines: a line of
+    # uniform width in a squashed space is thick where it runs across and thin
+    # where it runs down, so a near-vertical forearm comes out as a sliver and
+    # a broad one comes out as a cape.
+    draw.polygon([(45, 19), (50, 19), (57, 28), (52, 30)], fill=BLACK)
+    draw.polygon([(52, 30), (57, 27), (45, 10), (41, 13)], fill=BLACK)
+    draw.polygon([(37, 4), (48, 8), (46, 14), (35, 11)], fill=BLACK)
     return image
 
 
