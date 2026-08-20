@@ -255,6 +255,8 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 #   make textures   regenerate the placeholder model PNGs            (overwrites)
 #   make sprites    regenerate the 2D UI PNGs (the button glyphs)    (overwrites)
 #   make preview    render one model flat, to look at                (safe)
+#   make silhouette pose the humanoid -> master + banker.png         (overwrites)
+#   make billboard  a master you have edited -> its texture          (overwrites)
 #   make blends     regenerate every .blend from scratch             (DESTRUCTIVE)
 BLENDS := $(wildcard $(MODELS_DIR)/*.blend)
 BLENDER ?= blender
@@ -293,6 +295,41 @@ preview:
 		|| { cat $(PREVIEW_DIR)/$(MODEL).log; exit 1; }
 	@echo "    [PREVIEW] $(PREVIEW_DIR)/$(MODEL).png"
 .PHONY: preview
+
+# The banker's texture, which is his outline and nothing else. This poses the
+# rigged humanoid in host.blend with a hand at his ear and photographs him at
+# the billboard's own aspect, so his proportions are a real skeleton's rather
+# than a guess -- the drawn version of this asset went wrong four separate ways
+# in one afternoon, every one of them anatomy invented with polygons.
+#
+# It writes assets/models/banker.png directly, which is the file to paint over.
+# `make textures` deliberately does not know how to make this one.
+#
+#   make silhouette      -> assets/models/masters/banker.png, and its texture
+MASTERS_DIR := $(MODELS_DIR)/masters
+
+silhouette:
+	@mkdir -p $(PREVIEW_DIR) $(MASTERS_DIR)
+	@$(BLENDER) --background $(MODELS_DIR)/host.blend --factory-startup \
+		--python tools/blender_silhouette.py -- --pose phone --joints \
+		--master $(MASTERS_DIR)/banker.png --out $(MODELS_DIR)/banker.png \
+		> $(PREVIEW_DIR)/banker-rig.log 2>&1 \
+		|| { cat $(PREVIEW_DIR)/banker-rig.log; exit 1; }
+	@grep -E '^\[joints\]|^    \[' $(PREVIEW_DIR)/banker-rig.log
+.PHONY: silhouette
+
+# The other half of the same pipeline, and the one an artist runs: a master that
+# has been painted on, squashed down to the texture the ROM loads. Python and
+# PIL only -- no Blender, no rig.
+#
+#   make billboard MASTER=banker         -> assets/models/banker.png
+MASTER ?= banker
+
+billboard:
+	@$(PYTHON) tools/billboard_texture.py \
+		--master $(MASTERS_DIR)/$(MASTER).png \
+		--out $(MODELS_DIR)/$(MASTER).png
+.PHONY: silhouette
 
 # The 2D sprites drawn over the set, which today is the controller glyph atlas
 # the button prompts come out of. Separate from `textures` because that one

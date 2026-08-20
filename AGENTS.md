@@ -19,6 +19,7 @@ make songs      # merge assets/music/<song>/*.mid into <song>.mid (needs Python)
 make bank       # trim a SoundFont to the instruments the songs play (needs Python)
 make auditions  # render the music through candidate SoundFonts (needs fluidsynth)
 make preview MODEL=banker   # render one model flat, to look at (needs Blender)
+make silhouette # pose the humanoid and rewrite banker.png (needs Blender)
 make emu        # boot the ROM headlessly and capture frames
 make clean
 ```
@@ -773,6 +774,13 @@ wrong bug here:
   rotation or a UV. `make preview MODEL=<name>` renders the quad flat, with its
   own UVs, at the aspect the game draws it -- look at that before suspecting
   the geometry. See `docs/authoring.md`.
+- **Do not draw a person at 64x64. Photograph one.** `banker.png` is the
+  outline of the rigged humanoid in `host.blend`, posed by
+  `tools/blender_silhouette.py` and framed at the billboard's own aspect
+  (`make silhouette`); it is the one texture in `assets/models/` that
+  `make textures` does not build, and adding it back to `BUILDERS` would
+  replace a render with a drawing. Four hand-drawn versions of that figure
+  failed in four different ways, all of them anatomy guessed at with polygons.
 - **A wrong-looking animation is usually not a wrong animation.** Prove the clip,
   the export and the runtime separately before retuning any of them: render the
   action headless from the `.blend`, dump the `.glb` animation channels as

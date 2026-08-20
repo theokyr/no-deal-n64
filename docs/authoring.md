@@ -220,6 +220,45 @@ and only holds while the quad's own aspect is 1.82. Neither is a substitute for
 `tools/emu/n64emu.py`, because a silhouette is only as good as what is behind
 it.
 
+## The banker's outline comes off a rig, not off a grid
+
+`banker.png` is the one texture in `assets/models/` that `make textures` does
+not build. It is a photograph of a posed skeleton:
+
+```bash
+make silhouette          # -> assets/models/banker.png, and the joint positions
+```
+
+`tools/blender_silhouette.py` poses the rigged humanoid in `host.blend` with a
+hand at his ear, frames him in a region the shape of his own quad -- so the
+render is squashed exactly as the quad will unsquash it -- and thresholds the
+result to the one-bit alpha a cutout material needs. Paint over that file; it
+is the same file the ROM loads.
+
+It exists because the drawn version of this asset was wrong four separate ways
+in one afternoon, and every one of them was anatomy invented with polygons: a
+head as wide as its own shoulders, a head on a stalk, an upper arm and forearm
+laid nearly parallel so the elbow read as a plank, and an arm leaving the body
+at the waist. A rig knows where a shoulder is.
+
+Three things about that tool are worth knowing before changing it:
+
+- **A rig with animation data cannot be posed.** The prepared humanoids carry
+  authored actions and one is usually still assigned; it is evaluated at render
+  time and silently replaces every rotation you set. `animation_data_clear()`
+  first. Without it the pose does nothing at all and looks like a pose written
+  wrong.
+- **Blender clamps `pixel_aspect_x` and `_y` to a minimum of 1.0.** Squeezing a
+  1.1 x 2.0 region into a square render therefore has to be written as a *tall*
+  pixel, never a narrow one -- ask for `pixel_aspect_x = 0.55` and you silently
+  get a square frame and a figure at half the width it should be, which looks
+  exactly like a model that is too thin.
+- **Which side the arm lands on is a lighting decision.** The cutaway crosses
+  the office with the window behind him and a dark wall to one side, and a
+  silhouette says nothing against a dark wall -- the triangle of daylight
+  inside his elbow has to fall on the glass. The rig's right arm already does;
+  `--mirror` is there for when it does not.
+
 ## Triangle counts
 
 There is no verified budget yet — see `docs/v2-presentation.md` section 3 — but

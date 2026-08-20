@@ -641,57 +641,24 @@ def trash():
     return image
 
 
-# The banker's billboard is 1.1 Blender units wide and 2.0 tall, and this
-# 64x64 texture is stretched across all of it -- so **a texel is 1.8 times
-# taller than it is wide**, and anything drawn round comes out as an egg.
+# The banker's texture is not made here.
 #
-# That is why his head was one: a 20x20 circle renders 20 wide and 36 tall. On
-# a television the whole figure read as stretched thin, which is exactly what
-# it was. Everything below is drawn pre-squashed: horizontal sizes as they
-# should look, vertical sizes divided by BANKER_STRETCH.
-BANKER_STRETCH = 1.82
-
-
-def _bstretch(y):
-    """A world-space vertical offset, in texture rows."""
-    return y / BANKER_STRETCH
-
-
-def banker():
-    """A silhouette on transparent background -- the cheapest asset in the game.
-
-    He is holding a handset to his ear, which is the whole point of the shot:
-    the beat before this one is a telephone ringing on the contestant's table,
-    and the cut is supposed to answer it. A silhouette cannot act, so the only
-    way it can say "this is the man on the other end" is for the outline to
-    have a corner in it that nothing else on this set has -- and what reads at
-    this size is the *elbow*, not the handset. An arm drawn up the side of the
-    torso is a wider torso; a handset drawn over the head is a lumpy head.
-    """
-    image = new_image(CLEAR)
-    draw = ImageDraw.Draw(image)
-
-    # Head: fourteen wide and ten tall, which comes out very slightly taller
-    # than wide once the quad has squashed it.
-    draw.ellipse([25, 4, 39, 14], fill=BLACK)
-    # Shoulders at row 19 and the widest thing on him, tapering slightly to the
-    # feet at 62: a suit, rather than the robe a body that flares downwards
-    # reads as. Thirty texels of shoulder is about a third of the figure's
-    # height in world units, which is a person.
-    draw.polygon([(20, 62), (17, 20), (32, 13), (47, 20), (44, 62)], fill=BLACK)
-    draw.polygon([(32, 21), (29, 62), (35, 62)], fill=(30, 28, 36, 255))  # shirt
-
-    # The arm, out to the elbow and back up to the ear -- and the handset on
-    # the same side as the hand holding it, sticking out past the head.
-    #
-    # Drawn as two narrow tapered bands rather than as wide lines: a line of
-    # uniform width in a squashed space is thick where it runs across and thin
-    # where it runs down, so a near-vertical forearm comes out as a sliver and
-    # a broad one comes out as a cape.
-    draw.polygon([(45, 19), (50, 19), (57, 28), (52, 30)], fill=BLACK)
-    draw.polygon([(52, 30), (57, 27), (45, 10), (41, 13)], fill=BLACK)
-    draw.polygon([(37, 4), (48, 8), (46, 14), (35, 11)], fill=BLACK)
-    return image
+# He is a silhouette on a billboard, and a silhouette is an outline: where a
+# shoulder actually sits, how thick a leg is against a chest, how far an elbow
+# travels when a hand comes up to an ear. Drawing that at 64x64 is inventing
+# anatomy with polygons, and it went wrong four ways in one afternoon -- a head
+# as wide as its own shoulders, which reads as a head lying down; a head on a
+# stalk; an upper arm and forearm laid nearly parallel, which reads as a plank;
+# and an arm leaving the body at the waist.
+#
+# `tools/blender_silhouette.py` poses the rigged humanoid in host.blend with a
+# hand at his ear and photographs his outline at the quad's own aspect instead:
+#
+#     make silhouette          -> assets/models/banker.png
+#
+# That file is checked in like every other texture here, and is the one to paint
+# over. It is deliberately absent from BUILDERS below, because `make textures`
+# regenerating it would silently replace a render with a drawing.
 
 
 BUILDERS = {
@@ -708,7 +675,6 @@ BUILDERS = {
     "button": button,
     "cash": cash,
     "trash": trash,
-    "banker": banker,
 }
 
 
