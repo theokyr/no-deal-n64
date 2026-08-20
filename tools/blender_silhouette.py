@@ -298,8 +298,10 @@ def main():
     master = recolour_master(master_path, colour)
     print(f"    [SILHOUETTE] {args.master}  {master_width}x{master_height}")
 
-    flat = billboard_texture.flatten(master, args.size, colour, args.threshold,
-                                     args.mirror)
+    # The rig's render is one flat matte by construction, so its colour is
+    # stamped rather than quantised; a master somebody has painted keeps its own.
+    flat = billboard_texture.flatten(master, args.size, args.threshold,
+                                     args.mirror, colour)
     flat.save(os.path.abspath(args.out))
     covered = flat.getchannel("A").histogram()[255]
     print(f"    [BILLBOARD] {args.out}  {covered} of {args.size ** 2} texels")

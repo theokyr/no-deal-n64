@@ -223,11 +223,30 @@ it.
 ## The banker's outline comes off a rig, not off a grid
 
 `banker.png` is the one texture in `assets/models/` that `make textures` does
-not build. It is a photograph of a posed skeleton:
+not build. It is painted, at `assets/models/masters/banker_v2.png`, and squashed
+onto its quad by:
 
 ```bash
-make silhouette          # -> assets/models/banker.png, and the joint positions
+make billboard MASTER=banker_v2 DST=banker
 ```
+
+Colour survives that step: the master is quantised to fifteen entries plus
+transparency, which is exactly what a CI4 sprite holds, so `mksprite` has
+nothing left to decide. The downsample is alpha-weighted -- resizing RGBA
+averages colour and alpha separately, which mixes every edge texel with whatever
+sits under the transparent part of the master and arrives as a pale fringe all
+the way round the figure.
+
+Before it was painted it was a photograph of a posed skeleton, and that scaffold
+is still there:
+
+```bash
+make silhouette          # -> masters/banker_rig.png, and the joint positions
+```
+
+It writes `banker_rig.png` and never `banker.png`, because a scaffold that
+overwrites the drawing it was a scaffold for is the same trap as a `make
+textures` that rebuilds a render.
 
 `tools/blender_silhouette.py` poses the rigged humanoid in `host.blend` with a
 hand at his ear, frames him in a region the shape of his own quad -- so the

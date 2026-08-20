@@ -28,14 +28,44 @@ build.
 import argparse
 import os
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 # The studio's black, matching gen_model_textures.py -- these silhouettes are
 # meant to look like they came off the same set as everything else.
 DEFAULT_COLOUR = (16, 14, 20, 255)
 
 
-def flatten(master, size, colour, threshold, mirror=False):
+MAX_COLOURS = 16
+
+
+def _downsample(master, size):
+    """Box-filter to `size` x `size` with the alpha carried through the colour.
+
+    Resizing an RGBA image averages colour and alpha separately, so every texel
+    on an edge is mixed with whatever RGB happens to sit under the transparent
+    part of the master -- which is usually white, and which arrives as a pale
+    fringe all the way round the figure. Multiplying by alpha first and dividing
+    it back out afterwards averages only the colour that was actually there.
+    """
+    red, green, blue, alpha = master.convert("RGBA").split()
+    premultiplied = Image.merge("RGBA", (ImageChops.multiply(red, alpha),
+                                         ImageChops.multiply(green, alpha),
+                                         ImageChops.multiply(blue, alpha),
+                                         alpha))
+
+    small = premultiplied.resize((size, size), Image.BOX)
+    out = Image.new("RGBA", (size, size))
+    source, target = small.load(), out.load()
+    for y in range(size):
+        for x in range(size):
+            r, g, b, a = source[x, y]
+            target[x, y] = (0, 0, 0, 0) if a == 0 else (
+                min(255, r * 255 // a), min(255, g * 255 // a),
+                min(255, b * 255 // a), a)
+    return out
+
+
+def flatten(master, size, threshold, mirror=False, colour=None):
     """Box-filter a master down to `size` x `size` and harden its alpha.
 
     Downsampling first and thresholding afterwards is deliberate. The RDP has no
@@ -44,14 +74,32 @@ def flatten(master, size, colour, threshold, mirror=False):
     it likes. Making it here, after a box filter that knows how much of each
     texel the figure actually covers, is the difference between a clean outline
     and a ragged one.
+
+    Colour is kept and quantised to fifteen entries plus transparency, so that
+    `mksprite --format CI4` has nothing left to decide and its conversion is
+    lossless. Pass `colour` to throw the artwork's colour away and stamp one
+    flat value instead -- which is what a bare silhouette wants, and nothing
+    else does.
     """
     if mirror:
         master = master.transpose(Image.FLIP_LEFT_RIGHT)
-    small = master.convert("RGBA").resize((size, size), Image.BOX)
+    small = _downsample(master, size)
     alpha = small.getchannel("A").point(lambda a: 255 if a >= threshold else 0)
-    flat = Image.new("RGBA", (size, size), tuple(colour))
-    flat.putalpha(alpha)
-    return flat
+
+    if colour is not None:
+        flat = Image.new("RGBA", (size, size), tuple(colour))
+        flat.putalpha(alpha)
+        return flat
+
+    # Quantise the colour channels only. PIL's quantiser ignores alpha, so a
+    # cutout round-trips through it with its transparent region turned into
+    # whatever colour was nearest; the original alpha goes back on afterwards as
+    # a hard mask. Same treatment as every texture in gen_model_textures.py.
+    quantised = small.convert("RGB").quantize(colors=MAX_COLOURS - 1,
+                                              method=Image.MEDIANCUT)
+    out = quantised.convert("RGBA")
+    out.putalpha(alpha)
+    return out
 
 
 def master_size(size, quad_width, quad_height, scale):
@@ -67,6 +115,9 @@ def main():
     parser.add_argument("--size", type=int, default=64)
     parser.add_argument("--threshold", type=int, default=110,
                         help="alpha at which a texel becomes opaque")
+    parser.add_argument("--flat", action="store_true",
+                        help="discard the master's colour and stamp --colour "
+                             "instead; for a bare silhouette, nothing else")
     parser.add_argument("--colour", default="16,14,20,255")
     parser.add_argument("--mirror", action="store_true")
     parser.add_argument("--quad", default="1.1x2.0",
@@ -82,8 +133,8 @@ def main():
               f"{master.width}x{expected}. It will be squashed to fit, and "
               f"whatever is drawn on it will not come out the shape it looks.")
 
-    colour = [int(c) for c in args.colour.split(",")]
-    flat = flatten(master, args.size, colour, args.threshold, args.mirror)
+    colour = [int(c) for c in args.colour.split(",")] if args.flat else None
+    flat = flatten(master, args.size, args.threshold, args.mirror, colour)
     flat.save(args.out)
     covered = flat.getchannel("A").histogram()[255]
     print(f"    [BILLBOARD] {args.out}  {covered} of {args.size ** 2} texels")

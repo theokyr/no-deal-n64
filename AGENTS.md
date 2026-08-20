@@ -774,13 +774,15 @@ wrong bug here:
   rotation or a UV. `make preview MODEL=<name>` renders the quad flat, with its
   own UVs, at the aspect the game draws it -- look at that before suspecting
   the geometry. See `docs/authoring.md`.
-- **Do not draw a person at 64x64. Photograph one.** `banker.png` is the
-  outline of the rigged humanoid in `host.blend`, posed by
-  `tools/blender_silhouette.py` and framed at the billboard's own aspect
-  (`make silhouette`); it is the one texture in `assets/models/` that
+- **Do not draw a person at 64x64. Paint one big and squash it.** `banker.png`
+  is built from `assets/models/masters/banker_v2.png` by `make billboard`,
+  which is the only place the quad's 1.82x squash is applied; masters are tall
+  because the picture is. It is the one texture in `assets/models/` that
   `make textures` does not build, and adding it back to `BUILDERS` would
-  replace a render with a drawing. Four hand-drawn versions of that figure
-  failed in four different ways, all of them anatomy guessed at with polygons.
+  replace the artwork with a drawing. Before it was painted it was the outline
+  of the posed humanoid in `host.blend` (`make silhouette`, which writes
+  `banker_rig.png` and never touches the artwork) -- four hand-drawn versions
+  had failed first, all of them anatomy guessed at with polygons.
 - **A wrong-looking animation is usually not a wrong animation.** Prove the clip,
   the export and the runtime separately before retuning any of them: render the
   action headless from the `.blend`, dump the `.glb` animation channels as

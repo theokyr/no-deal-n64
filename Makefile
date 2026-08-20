@@ -305,14 +305,19 @@ preview:
 # It writes assets/models/banker.png directly, which is the file to paint over.
 # `make textures` deliberately does not know how to make this one.
 #
-#   make silhouette      -> assets/models/masters/banker.png, and its texture
+#   make silhouette      -> assets/models/masters/banker_rig.png, and a texture
+#
+# It writes banker_rig.png, never banker.png: the master beside it is somebody's
+# artwork, and a scaffold that overwrites the drawing it was a scaffold for is
+# the same trap as a `make textures` that rebuilds a render.
 MASTERS_DIR := $(MODELS_DIR)/masters
 
 silhouette:
 	@mkdir -p $(PREVIEW_DIR) $(MASTERS_DIR)
 	@$(BLENDER) --background $(MODELS_DIR)/host.blend --factory-startup \
 		--python tools/blender_silhouette.py -- --pose phone --joints \
-		--master $(MASTERS_DIR)/banker.png --out $(MODELS_DIR)/banker.png \
+		--master $(MASTERS_DIR)/banker_rig.png \
+		--out $(PREVIEW_DIR)/banker-rig-texture.png \
 		> $(PREVIEW_DIR)/banker-rig.log 2>&1 \
 		|| { cat $(PREVIEW_DIR)/banker-rig.log; exit 1; }
 	@grep -E '^\[joints\]|^    \[' $(PREVIEW_DIR)/banker-rig.log
@@ -322,13 +327,18 @@ silhouette:
 # has been painted on, squashed down to the texture the ROM loads. Python and
 # PIL only -- no Blender, no rig.
 #
-#   make billboard MASTER=banker         -> assets/models/banker.png
+# Colour survives: the master is quantised to fifteen entries plus transparency,
+# which is what a CI4 sprite holds, so mksprite has nothing left to decide.
+#
+#   make billboard                       -> assets/models/banker.png
+#   make billboard MASTER=x DST=y        -> masters/x.png to models/y.png
 MASTER ?= banker
+DST ?= $(MASTER)
 
 billboard:
 	@$(PYTHON) tools/billboard_texture.py \
 		--master $(MASTERS_DIR)/$(MASTER).png \
-		--out $(MODELS_DIR)/$(MASTER).png
+		--out $(MODELS_DIR)/$(DST).png
 .PHONY: silhouette
 
 # The 2D sprites drawn over the set, which today is the controller glyph atlas

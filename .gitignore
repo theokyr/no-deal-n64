@@ -18,3 +18,8 @@ __pycache__
 # Soundfont candidates and the MP3s rendered from them: large, and not ours.
 assets/music/banks/
 auditions/
+
+# Layered sources for the billboard masters. PSDs elsewhere in assets/ are
+# checked in, but these are tens of megabytes of paint history for a 22 KB PNG,
+# and the PNG beside them is what the build reads.
+assets/models/masters/*.psd
