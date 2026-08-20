@@ -233,7 +233,171 @@ In 16:9 BOX the wide grid holds 49.92 fps with 4.3 ms of the frame spent idle.
 The game has never held its refresh rate before; in letterbox it now does, and
 in 4:3 it is within a frame and a half of it.
 
+*Superseded by section 6a: after the 2D pass moved to the front of the frame,
+4:3 holds 49.92 fps on every camera too, and the table above is the last time
+these numbers were the interesting ones.*
+
+## 6a. The second pass: the frame was not fill-bound after all
+
+Everything above stands. What it did not know is that a quarter of the frame
+was not work at all.
+
+### A glyph is not a glyph: it is an rspq block — 4.9 ms
+
+Section 7 below is left as it was written, because the measurement in it is
+correct and the conclusion drawn from it was wrong. The first `rdpq_font`
+render of a frame did cost a fixed price, it was not the atlas, the TLUT, the
+glyph count or the number of fonts — and it was not the font either.
+
+The bisect that settles it is two more rows in the same ladder:
+
+| probe | µs of work | vs one rectangle | rdp busy |
+|---|---:|---:|---:|
+| no 2D at all | 13 838 | — | 15 054 |
+| one filled rectangle | 14 014 | — | 15 292 |
+| one rectangle **behind a full pipe/tile/load drain** | 13 404 | ~0 | 14 748 |
+| one rectangle **replayed from an rspq block** | **18 945** | **+4 931** | **12 229** |
+| one glyph | 19 221 | +5 207 | 12 311 |
+
+A trivial recorded block containing one rectangle costs what a glyph costs. The
+syncs cost nothing. `rdpq_font` uploads its atlas from a block recorded at font
+load time (`rdpq_font.c`, inside `rspq_block_begin`/`rspq_block_end`), and that
+is its whole crime.
+
+**Why a block costs.** Running one switches the RDP's command buffer, and the
+buffer cannot be switched until the RDP has consumed the one it is on. Asked
+for after the set has been queued, that is a wait for twelve milliseconds of
+triangles: the CPU stalls, and the RDP — having been drained — then idles while
+the RSP refills it. The frame stops overlapping and becomes CPU-then-RDP. That
+is why RDP *busy* goes **down** by 2.8 ms while the frame gets **longer**, which
+is the observation section 7 could not explain.
+
+It also explains why warming the font before the 3D pass made things worse: the
+warmup pays a drain of its own, and the 3D pass then refills the queue for the
+HUD to drain again.
+
+### So the HUD is drawn first — 4.9 ms
+
+Between the depth clear and the first model. The depth clear already fences the
+RDP (`rdpq_clear_z` goes through `__rdpq_clear_z_with_rsp`, which issues an
+`rdpq_fence` because the Z buffer is shared between framebuffers), so at that
+point the RDP has nothing queued and the buffer switch has nothing to wait for.
+
+Drawing the HUD first means "on top" can no longer be draw order. It is depth:
+the 2D pass writes the nearest depth there is and the set fails against it.
+Three things had to be true for that to work, and each of them cost a wrong
+picture on the way:
+
+- **Glyph pixels that fail the alpha compare are discarded before the depth
+  write.** The RDP's pipeline puts alpha compare at stage 30 and the depth
+  image write at 35, so only the ink claims depth, not the glyph's box.
+- **`rdpq_font` resets the whole render mode from inside its atlas block** —
+  every font type's setup calls `rdpq_set_mode_standard()` — which wipes the
+  depth override. libdragon's hook for this is the `custom` callback on a font
+  style, which `apply_style` calls after the mode setup and before the first
+  glyph. Every style of every face carries one.
+- **The outlined display face has no alpha compare at all.** Its transparency
+  is the blender multiplying by zero, which leaves the colour alone and still
+  writes the pixel, and therefore its depth. Every heading punched a rectangle
+  of clear colour out of the scene behind it. The same callback gives it a
+  cutout at threshold one, which discards only fully transparent texels and
+  leaves partially covered edges blending as before.
+
+And a fourth, which drew the whole studio dark: a 2D pass no longer has a
+`t3d_frame_start` after it to undo what it did to the render mode, and a
+material only re-applies what its own mask covers — the converter's mask is
+alpha compare, the sampler and ZMODE, and not the blender or the TLUT. So a
+blender left multiplying by a glyph's alpha survives into the set.
+`scene_end_2d_depth` asks t3d for its mode block again rather than
+hand-writing the list.
+
+Panels moved from fill mode to a flat combiner, because fill mode is a
+different cycle type and writes no depth whatever the Z bits say. That is four
+times the fill on a full-width slab and it is the price of the rest.
+
+| wide grid, PAL 50 Hz | µs of work |
+|---|---:|
+| before | 19 888 |
+| after | 14 955 |
+| the old order, put back (`no hud early`) | −4 906 / −4 815 |
+
+**The game now holds 49.92 fps on every camera, in every video mode, with
+sound.** Forty-five consecutive reports at 20 031 µs. It had never held its
+refresh rate in 4:3 before; it does now, with four to six milliseconds spare.
+
+### What a pixel costs, and what it does not
+
+With the frame off the ceiling the sweep's per-part rows mean something again,
+so five rows were added that switch off something *per-pixel* rather than
+removing something from the set. Two passes agreeing:
+
+| variant | µs of RDP |
+|---|---:|
+| the shell's depth read and write | 1 554 |
+| the full-screen colour clear | 1 486 |
+| bilinear filtering | 30 |
+| dithering | 40 |
+| the per-copy atlas window | 10 |
+
+The last three are the useful negatives. Bilinear and dither are what
+`t3d_frame_start` asks for and both are noise, so there is no picture to trade
+away there. And the case numbers cost 1.8 ms for two thousand pixels, which is
+neither fill nor the tile window — twenty-six ladder entries, twenty-six
+numbers and twenty-six cases all cost about the same 1.7 ms, which is the
+signature of a per-copy cost. That is the open thread.
+
+### The clear is not redundant
+
+The obvious next saving is to stop clearing the colour buffer, since the shell
+covers the screen. It does not. Cleared to magenta and captured from every
+camera, up to **thirteen per cent** of the frame comes back magenta — the room
+has three walls and no ceiling in shot. So the clear stays and its 1.5 ms with
+it, and a banded clear is the version of this idea that could still work.
+
+### The room is drawn last — 0.6 ms
+
+The shell is eight triangles covering nine tenths of the screen, and drawn
+first it paid twice: two bytes of colour per pixel that the set was about to
+write again, and two bytes of depth that nothing ever read, because nothing in
+this game is behind the room. Drawn last, depth-tested and not depth-writing,
+the set rejects it wherever the set is and the depth writes are gone.
+
+The banker's corner is the one thing behind the shell and it still works, for a
+reason worth keeping: the office writes depth, the wall drawn afterwards is
+nearer and passes over it, and through the window — where there is no wall
+geometry at all — the office survives. That is why the office keeps its place
+in the draw order rather than moving down with everything else.
+
+`rdp busy 16 513 → 15 895 µs`, and the same picture: 0.05% of pixels differ on
+the static menu shot.
+
+### Two instruments, and one thing that was never true
+
+`ACCT_CAT_RSPQ` and `ACCT_CAT_PI` out of libdragon's own accounting are now in
+the overlay, the frame report and every sweep row. They are the CPU blocked on
+the RSP and the CPU blocked on cartridge DMA — which is exactly what
+`PerfSeg_Draw3D` silently absorbed for the whole life of this game, since it
+claims to measure issuing commands and only does so while the CPU stays ahead.
+
+`DPC_PIPE_BUSY` was labelled "the fill-rate number" here and in `perf.h`. It is
+not: it counts from the first command the RDP receives to the following
+`SYNC_FULL` and keeps counting while the RDP has nothing to do. It is the gross
+span of the drawing, not the work inside it. It is still worth having —
+`span − busy` is the RDP's starvation gap — so the overlay prints that instead.
+
+And **a primitive colour does not cost a pipeline sync.** The RDP interlocks
+four attributes by itself — prim colour, prim depth, scissor, tile size —
+libdragon says so in one line above `rdpq_set_prim_color`, and Tiny3D sets it
+per material with no sync at all. The value ladder's colour grouping in section
+4 was justified by a hazard that does not exist. It is kept because three
+commands still beat twenty-six; it was never worth two dozen RDP drains, and it
+is 2.4 µs.
+
 ## 7. What is left, and what is known about it
+
+> Section 7 is left as it was written. Its measurement is right and its
+> conclusion is wrong; section 6a is what the same ladder said with two more
+> rows in it.
 
 ### The first glyph of a frame costs 1.7 ms
 
@@ -351,28 +515,39 @@ This pass measured a great deal and shipped some of it. The honest ledger, so
 that the next person does not have to reconstruct which claims are backed by a
 television and which are backed by an emulator or by nothing.
 
+### Landed since, and closed
+
+- **The font toll.** It was never the font: it is any rspq block replayed after
+  the set has been queued, and `rdpq_font` uploads its atlas from one. Fixed by
+  drawing the HUD first, worth 4.9 ms. Section 6a.
+- **4:3 holds 50 fps.** Every camera, every video mode, with sound.
+- **The sweep's ceiling.** Gone with the 4.9 ms; the per-part rows are readable
+  again and five per-pixel rows were added on top of them.
+
 ### Not landed
 
-- **The 1.7 ms font toll.** Diagnosed to the point of certainty (section 7),
-  attempted, and reverted: a cached-sprite text layer cannot have a transparent
-  background, because the RDP writes coverage into a 16-bit surface's alpha bit.
-  The next attempt should cache text *with* the panel behind it and blit that
-  opaquely, which fits the caption bar and the prize board and not the heading
-  or the corner status lines.
-- **4:3 does not quite hold 50 fps.** The shipping build measures 46.8–49.8 fps
-  on the menu and about 48 on the wide grid. 16:9 letterbox holds vsync with
-  4.3 ms spare; plain 4:3 is roughly half a millisecond short on the heaviest
-  shots, and the font toll is more than that on its own.
-- **The sweep's per-part rows are at their ceiling** (section 7). Anything that
-  saves more than about a millisecond drops the frame clean through to 12–14 ms
-  and reads the same as everything else below the cliff. A sweep run in 16:9
-  BOX, or on an NTSC console, would restore the resolution — nobody has done it.
+- **The per-copy cost.** Twenty-six ladder entries, twenty-six case numbers and
+  twenty-six cases each cost about 1.7 ms of RDP, and the numbers are two
+  thousand pixels. It is not fill, not the tile window and not the tile sync.
+  The `rspq` blocked-time column added in this pass is the instrument for it
+  and has never been read on hardware.
+- **A banded colour clear.** The full-screen clear is 1.5 ms and the shell
+  leaves up to thirteen per cent of the frame uncovered, so some of it is
+  needed. A band sized to the sky plus the un-slabbed HUD rows would keep about
+  a fifth of it. Nobody has built it.
+- **Nearest-first draw order** and **a 288-wide raster**, both wired into the
+  sweep, both off, neither measured. Section 9.
+- **PAL60.** RDP busy on the heaviest 4:3 shot is now 15.9 ms against a 16.68 ms
+  frame at 60 Hz, so it is on the edge of possible for the first time. The
+  console went off the air before it could be tried.
 
 ### Measured on hardware
 
 Frame times and every sweep table; the antialiasing saving; both widescreen
 modes' cost; the bone and pose reductions; the matrix batching; the tile syncs
-being worth nothing. These are the numbers in this document.
+being worth nothing. From the second pass: the block bisect and the 4.9 ms it
+bought, the shell's 0.6 ms, and the five per-pixel rows including the three
+that came back as noise. These are the numbers in this document.
 
 ### Verified only under `ares`
 
@@ -402,6 +577,32 @@ being worth nothing. These are the numbers in this document.
 - **PAL60 together with either widescreen mode.** Both are runtime settings and
   neither knows about the other; there is no reason to expect trouble and no
   evidence there is none.
+
+### Verified only under `ares`, from the second pass
+
+- **That the reordered HUD draws the same picture.** Against the old order at
+  matched frames: 0.05% of pixels on the static menu shot, 0.24–0.45% during
+  play, which is the animation phase rather than the change. The one real
+  difference is the outlined heading's antialiased fringe, which now blends
+  against the clear colour instead of against the set behind it — a handful of
+  pixels at the edge of a glyph that already carries a 1px outline, and nobody
+  has seen it on a television.
+- **That the shell drawn last draws the same picture**, on the same basis, and
+  that the banker's corner is still hidden by the wall.
+- **That the studio shell leaves up to 13% of the frame uncovered.** Measured by
+  clearing to magenta and counting magenta pixels per camera; the arithmetic is
+  the emulator's but the geometry is not something a console would disagree
+  about.
+
+### Not looked at by anybody, anywhere, from the second pass
+
+- **PAL60.** The reason to want it is new — RDP busy is 15.9 ms against a
+  16.68 ms frame — and the console stopped answering the flashcart before it
+  could be tried. Nothing about it is known beyond the arithmetic.
+- **Nearest-first draw order** and **the 288-wide raster**. Both are in the
+  sweep, both are off, and neither has a number. The narrow raster's 2D layout
+  is knowingly wrong: the corner status line runs to x=234 and loses its last
+  two characters to the scissor.
 
 ### Debug-only paths, correct enough to measure and not to ship behind
 

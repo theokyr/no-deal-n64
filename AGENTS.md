@@ -105,11 +105,37 @@ duplicating the rules to decide whether a button press is allowed.
 `main.c` runs, every frame, in this order:
 
 1. spin on `display_get()`
-2. `rdpq_attach_clear()` — **this clears the framebuffer**, so screens must not
+2. `rdpq_attach()`
 3. `game_update()` → `screen_*_update()`
-4. `game_draw()` → `screen_*_draw()`
+4. `game_draw()`, which is `scene_frame_begin()` (**this clears the
+   framebuffer**, so screens must not), then the **2D pass**, then the 3D one
 5. `rdpq_detach_show()` (this also handles vsync — never add `wait_ms`)
 6. `game_update_input()` → `screen_*_input()`
+
+**The 2D pass runs before the 3D one, and that is worth a quarter of the
+frame.** It is the single least obvious thing in this codebase, so before
+moving it back, read `docs/v2-performance.md` section 6a. The short version:
+`rdpq_font` uploads its glyph atlas by replaying a recorded rspq block; running
+a block switches the RDP's command buffer, which cannot happen until the RDP
+has consumed the one it is on; and asked for after the set has been queued that
+is a five-millisecond wait with the CPU stalled and the RDP then idle. Between
+the depth clear (which already fences the RDP) and the first model it costs
+nothing.
+
+Because the HUD is drawn first, **"on top" is depth, not draw order**:
+`scene_begin_2d_depth()` writes the nearest depth there is and the set fails
+against it. Three consequences bite anyone who touches the 2D pass:
+
+- A **panel must not be drawn in fill mode.** Fill is a different cycle type
+  and writes no depth whatever the Z bits say, so the set paints over it.
+  `scene_slab()` picks the right one for the order in force.
+- **`rdpq_font` resets the whole render mode from inside its atlas block**, so
+  the depth override has to be re-applied *after* it. libdragon's hook is the
+  `custom` callback on a font style, and `game_register_font` puts one on every
+  style of every face.
+- **The outlined display face has no alpha compare**, so its transparent texels
+  would write depth and punch a rectangle out of the scene behind every
+  heading. The same callback gives it a cutout at threshold one.
 
 Input is polled *after* drawing, so a state change made in `input` is first
 rendered on the following frame. Timing is expressed in frames, not
@@ -327,6 +353,28 @@ have.
   touching RDP state for the 2D pass, and `scene_atlas_window()` syncs before
   changing a tile mid-batch; jam projects that skip this report crashes on real
   hardware.
+- **A primitive colour is not one of them.** The RDP interlocks four attributes
+  by itself -- prim colour, prim depth, scissor, tile size -- so
+  `scene_prim_color()` needs no sync, libdragon says so in one line above
+  `rdpq_set_prim_color`, and Tiny3D sets it per material with none. This file
+  and three comments used to say the opposite.
+- **An rspq block replayed after t3d has been drawing costs five milliseconds.**
+  Not a figure of speech: a recorded block containing one filled rectangle
+  costs exactly what a glyph costs, which is how this was found. Running a
+  block switches the RDP's command buffer, and that cannot happen until the RDP
+  has consumed the buffer it is on -- so it is a wait for however much of the
+  set is queued, with the CPU stalled and the RDP then idle. It reads as a
+  fill-rate problem and is the opposite of one: RDP *busy* goes **down** while
+  the frame gets **longer**. Anything that replays a block belongs at the top
+  of the frame, where the depth clear has just fenced the RDP.
+- **The counters do not mean what their names suggest.** `DP_BUSY` is the
+  closest thing to RDP activity; `DP_PIPE_BUSY` counts from the first command
+  to the following `SYNC_FULL` and keeps counting while the RDP is idle, so it
+  is the gross span of the drawing and not the fill-rate number. `span - busy`
+  is the starvation gap, and it is the signal that separates a frame short of
+  fill from a frame short of commands.
+- **Bilinear filtering and dithering are free**, at 30 and 40 µs measured on a
+  console. There is no picture to trade away there; do not offer to.
 
 Also note `bpy` collections return a **fresh Python wrapper on every access**, so
 `node is saved_node` is `False` for the same node. The Blender scripts compare by
@@ -528,10 +576,14 @@ do not assume they are intentional either.
   show model at the value boards, and PAL60 combined with either widescreen
   mode. `docs/v2-performance.md` section 9 is the full ledger of what is backed
   by hardware, what by an emulator, and what by nothing.
-- **4:3 does not quite hold 50 fps** — about 48 on the wide grid, against 49.92
-  in 16:9 letterbox. The largest single thing in the way is a 1.7 ms toll on the
-  first `rdpq_font` render of each frame, which was diagnosed, attempted and
-  reverted; the constraint that defeated it is in section 7.
+- **The 288-wide raster knowingly clips the HUD.** `video_set_raster_narrow()`
+  exists to be measured and is reachable only from the sweep. Every 2D
+  coordinate in this game was written against a 320-wide raster and the attach
+  scissor silently takes whatever runs past 288 — the corner status line loses
+  its last two characters. Do not offer it as a setting until that is fixed.
+- **Nearest-first draw order is in the tree, off, and unmeasured.**
+  `PerfPart_FrontToBack`. It renders identically under `ares`; nobody knows
+  whether it is worth anything.
 
 - **The input API is deprecated.** `struct controller_data` /
   `controller_init` / `controller_scan` / `get_keys_down` are what the build
