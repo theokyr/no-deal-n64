@@ -3,34 +3,41 @@
 
 #include <stdbool.h>
 
-// The Expansion Pak, and an honest account of what it is worth to this game.
+// The Expansion Pak, and an honest account of what it is worth here.
 //
-// It is worth saying plainly, because the obvious guess is wrong. A console
-// session with the profiler in src/perf.h found this game to be fill-rate
-// bound: the RDP is busy for four fifths of the frame and the studio shell is
-// eight triangles and the most expensive thing in it. Four more megabytes of
-// RDRAM do not make the RDP draw a pixel faster, and the game fits in four
-// megabytes with room to spare -- so the pak is not a performance feature here
-// and nothing in this file pretends otherwise.
+// The game fits in four megabytes with room to spare -- the set, every model,
+// every texture, three fonts and the instrument bank together are well under
+// half of it. So the pak buys no content that was being left out, and it makes
+// nothing about the picture better: a console session established that this
+// frame is spent in the RDP, and RDRAM capacity is not something the RDP wants
+// more of. Anyone who comes looking for a headline feature here will not find
+// one, and that is worth writing down so nobody looks twice.
 //
-// What it does buy is the one place the game trades memory for cartridge
-// traffic: sound effects and the two continuous loops stream from ROM while
-// they sound, and the studio tone streams for as long as the console is on.
-// With eight megabytes they are held in RDRAM instead. See src/audio/sound.c.
+// What it does buy is one real thing, and it is a frame-time thing rather than
+// a capacity one. Every sound in this game streams off the cartridge while it
+// plays, because libdragon's preloading path allocates a buffer whose total
+// size has to land on a sixteen-byte boundary and an arbitrary recording
+// dropped into assets/sfx/ cannot be relied on to make it -- the long note in
+// src/audio/sound.c is where that was found out the first time. Preloading
+// trades RDRAM for a sample that is already in memory when the mixer asks for
+// it, and with eight megabytes there is no reason not to spend it.
 //
-// It also buys something for free that nothing here has to arrange: libdragon
-// allocates the Z-buffer from the top of the heap specifically to keep it away
-// from the framebuffers, and on an eight megabyte machine that is a different
-// RDRAM chip rather than a different corner of the same one.
+// So: with a pak, sounds live in RDRAM. Without one, they stream, exactly as
+// they did. The game plays identically either way, which is the point -- this
+// is an optional pak, not a required one.
 
+// Whether the console has 8 MiB rather than 4.
 bool expansion_present(void);
 
-// Total RDRAM in bytes, as the console reports it: 4 MiB, or 8 with the pak.
-int expansion_memory_bytes(void);
+// Says what the machine has and what the heap has taken, at a named point in
+// the boot. Called before and after the assets load, because "this game fits in
+// four megabytes" is the reason there is no other Expansion Pak feature, and a
+// claim like that should be checkable in a log rather than remembered from a
+// session.
+void expansion_report(const char *stage);
 
-// One line to the log naming the memory configuration and what the heap has
-// taken. Every performance number this game has was measured on some machine
-// or other, and this is what makes a number attributable to one.
-void expansion_report(const char *when);
+// For the overlay: total RDRAM and how much of it the heap has handed out.
+int expansion_ram_kib(void);
+int expansion_heap_used_kib(void);
 
 #endif // EXPANSION_H
