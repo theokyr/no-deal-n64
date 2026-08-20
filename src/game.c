@@ -168,6 +168,18 @@ void game_update()
 
 void game_draw()
 {
+    // One throwaway glyph, before the 3D pass has been given anything to do.
+    //
+    // A console found that the first glyph of a frame costs four milliseconds
+    // and every glyph after it costs nothing -- the font's atlas block appears
+    // to wait for an RDP that the CPU has by then run four milliseconds ahead
+    // of. Paying it here, with the RDP's queue still empty, is the whole idea.
+    // The clear at the start of the 3D pass wipes it, so it is never seen.
+    if (perf_font_warmup())
+    {
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 2, 8, "^02.");
+    }
+
     // 3D first: this also clears the framebuffer, so it runs for every screen
     // whether or not that screen has any models.
     perf_begin(PerfSeg_Draw3D);

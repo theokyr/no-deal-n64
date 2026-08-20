@@ -57,6 +57,7 @@ typedef struct
 
     uint32_t partsOff; // bitmask of PerfPart currently switched off
     PerfProbe hudProbe; // what to draw with the HUD off
+    bool fontWarmup;    // pay the font's entry cost before the 3D pass
     int cursor;        // which row the overlay's cursor is on
 } Perf;
 
@@ -81,6 +82,11 @@ static uint32_t dpc_to_us(uint32_t ticks, int frames)
 PerfProbe perf_hud_probe(void)
 {
     return perf.hudProbe;
+}
+
+bool perf_font_warmup(void)
+{
+    return perf.fontWarmup;
 }
 
 void perf_init(void)
@@ -248,7 +254,8 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_2D_GLYPH2 (PerfPart_Count + 6) // two glyphs, one atlas
 #define SWEEP_STEP_2D_GLYPH_B (PerfPart_Count + 7) // one glyph, a second font
 #define SWEEP_STEP_2D_CI4 (PerfPart_Count + 8)     // a paletted sprite: a TLUT
-#define SWEEP_STEP_COUNT (PerfPart_Count + 9)
+#define SWEEP_STEP_WARM (PerfPart_Count + 9)       // the whole HUD, font warmed first
+#define SWEEP_STEP_COUNT (PerfPart_Count + 10)
 
 typedef struct
 {
@@ -272,6 +279,7 @@ static void sweep_apply(void)
     video_set_aspect(VideoAspect_4x3);
     scene_set_antialias(false);
     perf.hudProbe = PerfProbe_Glyph;
+    perf.fontWarmup = false;
 
     if (sweep.step < 0)
     {
@@ -310,6 +318,11 @@ static void sweep_apply(void)
         perf_part_set(PerfPart_Hud, false);
         perf.hudProbe = PerfProbe_GlyphTwo;
         snprintf(sweep.label, sizeof(sweep.label), "2d: 2 glyphs");
+    }
+    else if (sweep.step == SWEEP_STEP_WARM)
+    {
+        perf.fontWarmup = true;
+        snprintf(sweep.label, sizeof(sweep.label), "font warmed");
     }
     else if (sweep.step == SWEEP_STEP_2D_CI4)
     {
@@ -367,6 +380,7 @@ void perf_sweep_stop(void)
     video_set_aspect(VideoAspect_4x3);
     scene_set_antialias(false);
     perf.hudProbe = PerfProbe_Glyph;
+    perf.fontWarmup = false;
 }
 
 bool perf_sweep_running(void)

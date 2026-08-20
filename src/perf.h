@@ -136,6 +136,17 @@ typedef enum
 
 PerfProbe perf_hud_probe(void);
 
+// Whether to draw one throwaway glyph at the very top of the frame, before the
+// 3D pass has been given anything.
+//
+// The bisect says the first glyph of a frame costs four milliseconds and the
+// second costs nothing, which reads as the font's atlas block having to wait
+// for an RDP that the CPU has just run four milliseconds ahead of. If that is
+// what it is, then paying it while the RDP still has an empty queue should
+// cost nothing and make every later glyph the cheap kind. The clear at the
+// start of the 3D pass wipes the glyph, so it is invisible either way.
+bool perf_font_warmup(void);
+
 // --- The overlay ----------------------------------------------------------
 //
 // Drawn by game_draw when the overlay is on. It owns the D-pad and A while it
