@@ -235,6 +235,7 @@ static const char *const partNames[PerfPart_Count] = {
     [PerfPart_Status] = "status",
     [PerfPart_Heading] = "heading",
     [PerfPart_Aa] = "rdp aa",
+    [PerfPart_Light] = "fill light",
     [PerfPart_TileSync] = "tilesync",
     [PerfPart_HudEarly] = "hud early",
     [PerfPart_ShellZ] = "shell z",

@@ -22,10 +22,23 @@ static bool antialias = false;
 // therefore has to claim depth. See scene_begin_2d_depth.
 static bool twoDepth = false;
 
-// Lighting is fixed for now: one warm key light from the front-left plus
-// enough ambient that the unlit side of a character does not go black on a CRT.
-static const uint8_t colorAmbient[4] = {118, 116, 132, 0xFF};
-static const uint8_t colorDirectional[4] = {0xFF, 0xF2, 0xE0, 0xFF};
+// What the set is lit by this frame. The studio rewrites it per camera; this
+// is what a screen that never says anything gets, and it is the lighting the
+// game had for its whole life before there was a second light: one warm key
+// from the front left, and enough ambient that the unlit side of a character
+// does not go black on a CRT.
+static SceneLighting lighting = {
+    .ambient = {118, 116, 132, 0xFF},
+    .key = {0xFF, 0xF2, 0xE0, 0xFF},
+    .keyDirection = {0.4f, -0.8f, -0.45f},
+    .fill = {0, 0, 0, 0xFF},
+    .fillDirection = {-0.6f, -0.3f, 0.5f},
+};
+
+void scene_set_lighting(const SceneLighting *next)
+{
+    if (next) lighting = *next;
+}
 
 void scene_init(void)
 {
@@ -132,12 +145,33 @@ void scene_frame_begin(color_t clearColor)
     if (perf_part_enabled(PerfPart_Clear)) t3d_screen_clear_color(clearColor);
     t3d_screen_clear_depth();
 
-    fm_vec3_t lightDirection = {{0.4f, -0.8f, -0.45f}};
-    fm_vec3_norm(&lightDirection, &lightDirection);
+    // The lights are set after the clears rather than before, because
+    // t3d_screen_clear_* do not touch them and this keeps the whole of the
+    // frame's setup in the order it is read in.
+    fm_vec3_t keyDirection = {{lighting.keyDirection[0], lighting.keyDirection[1],
+                               lighting.keyDirection[2]}};
+    fm_vec3_norm(&keyDirection, &keyDirection);
 
-    t3d_light_set_ambient(colorAmbient);
-    t3d_light_set_directional(0, colorDirectional, &lightDirection);
-    t3d_light_set_count(1);
+    t3d_light_set_ambient((const uint8_t *)&lighting.ambient);
+    t3d_light_set_directional(0, (const uint8_t *)&lighting.key, &keyDirection);
+
+    // The fill costs a per-vertex lighting pass on the RSP across every model
+    // in shot, which is the one thing in this game's presentation that is
+    // charged by the vertex rather than by the pixel. The profiler can take it
+    // away, and until a console has priced it that is the only honest thing to
+    // say about what it costs.
+    if (perf_part_enabled(PerfPart_Light))
+    {
+        fm_vec3_t fillDirection = {{lighting.fillDirection[0], lighting.fillDirection[1],
+                                    lighting.fillDirection[2]}};
+        fm_vec3_norm(&fillDirection, &fillDirection);
+        t3d_light_set_directional(1, (const uint8_t *)&lighting.fill, &fillDirection);
+        t3d_light_set_count(2);
+    }
+    else
+    {
+        t3d_light_set_count(1);
+    }
 }
 
 void scene_camera_look_at(const fm_vec3_t *eye, const fm_vec3_t *target, float fovDegrees)

@@ -53,6 +53,12 @@ typedef enum
     PerfPart_Status,   // the two small corner lines, in the third font
     PerfPart_Heading,  // the Anton display face, which is outlined and large
     PerfPart_Aa,       // the RDP's coverage antialiasing
+    // The second light. t3d lights per vertex on the RSP, so a fill light is
+    // paid on every vertex of every model in shot -- the one thing in this
+    // game's presentation charged by the vertex rather than by the pixel.
+    // Switched off, the set goes back to the single warm key it had for its
+    // whole life, which is also what says what the fill is buying.
+    PerfPart_Light,
     // The tile sync before each atlas-window change. Fifty-two of them a frame,
     // one per case number and one per value-ladder entry, and each one drains
     // the RDP of primitives still reading that tile. Switching them off draws

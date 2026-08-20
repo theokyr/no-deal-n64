@@ -118,6 +118,34 @@ void scene_set_viewport_size(int width, int height);
 // which is exactly the assumption that has to be broken here.
 void scene_set_projection_aspect(float aspect);
 
+// --- Lighting -------------------------------------------------------------
+//
+// Two directional lights and an ambient term, because a game show set is the
+// most theatrically lit room there is and one fixed key plus a lot of ambient
+// is the lighting of a car park. The key is warm and comes from the front; the
+// fill is cool, comes from the other side, and exists to keep the shadow side
+// of a character from going to a flat block of ambient.
+//
+// `direction` is the direction the light *travels*, not the direction it comes
+// from -- a key from the front left points right, down and away.
+//
+// The second light is not free: t3d lights per vertex on the RSP, so it is
+// paid on every vertex of every model in shot. It is behind PerfPart_Light for
+// exactly that reason, and switching that off falls back to the single key.
+typedef struct
+{
+    color_t ambient;
+    color_t key;
+    float keyDirection[3];
+    color_t fill;
+    float fillDirection[3];
+} SceneLighting;
+
+// Applied by the next scene_frame_begin. A screen sets this once a frame from
+// wherever its camera is, in the same place and for the same reason it sets
+// the camera: both are properties of the shot rather than of the geometry.
+void scene_set_lighting(const SceneLighting *lighting);
+
 // Whether the RDP computes coverage antialiasing.
 //
 // It is off by default, and that is a measurement rather than a taste. t3d asks
