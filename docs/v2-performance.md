@@ -673,6 +673,27 @@ validator (`rdpq_debug_start()`), which the crash handler asks for by name. It
 is far too slow to leave on, so it wants a build flag rather than a runtime
 switch.
 
+### Not measured at all, from the presentation pass (2026-08-20)
+
+A pass over how the game reads landed several things and priced none of them.
+They are listed here rather than in section 4 for that reason.
+
+- **The second light.** `PerfPart_Light`. t3d lights per vertex on the RSP, so a
+  fill light is paid on every vertex of every model in shot -- the only change
+  in this game's presentation charged by the vertex rather than by the pixel.
+  It is on by default on the strength of the picture alone. If a console session
+  comes back short, this is the first row to read and the first switch to throw.
+- **The 2D pass grew.** Panels behind every heading and both corner status
+  lines, a gold rule on each, a caret on the grid cursor, and a row of button
+  glyphs on every screen. All of it is inside `PerfPart_Slabs`, `_Caption`,
+  `_Status` and `_Heading`, which the sweep already walks, so the rows exist --
+  they have simply never been read with this content in them. A glyph row is one
+  texture load and a handful of textured rectangles, and section 7's ladder says
+  a CI4 sprite costs nothing; that is a prediction, not a measurement.
+- **The extra shots.** Four menu framings and a second offer-table framing are
+  camera positions, so they cost whatever the set costs from where they stand.
+  The crane over the case wall is the widest shot the menu has ever had.
+
 ### Not looked at by anybody, anywhere, from the second pass
 
 - **PAL60.** The reason to want it is new — RDP busy is 15.9 ms against a

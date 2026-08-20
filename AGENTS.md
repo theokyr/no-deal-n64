@@ -49,6 +49,8 @@ against the old header.
 | `src/logic/nodeal.c/.h` | **The game rules.** Platform-independent; see below. |
 | `src/ui/money.c/.h` | Formats prize values for display (owns the `$$` escaping). |
 | `src/ui/grid.c/.h` | Screen-space grid layout and cursor movement. |
+| `src/ui/panel.c/.h` | The panels every screen reads its text against. One place, on purpose. |
+| `src/ui/prompt.c/.h` | Button prompts: a controller glyph and the word it does. |
 | `src/main.c` | Frame loop only. Almost never needs to change. |
 | `src/game.c/.h` | Init, and the top-level dispatch to the active screen. |
 | `src/state/state.c/.h` | `State`: which screen is active + one state pointer per screen. |
@@ -60,6 +62,7 @@ against the old header.
 | `src/fonts.h` | Font id and the `FONT_SIZE_*` aliases. |
 | `tests/test_nodeal.c` | Host tests for `src/logic` and `src/ui`. |
 | `assets/` | Source art (PNG/PSD) and the TTF. Checked in. |
+| `assets/buttons.png` | The controller glyph atlas, from `tools/gen_ui_sprites.py` (`make sprites`). |
 | `assets/models/` | `.blend` sources, committed `.glb` build inputs, textures. |
 | `tools/*.py` | Headless Blender scripts, and the audio pipeline (see below). |
 | `src/audio/sound.c/.h` | The sound layer: music, stings, effects, the channel budget. |
@@ -192,6 +195,19 @@ Timed beats are all skippable. The camera moves exist to give the game a pulse,
 not to make a player who knows the rules sit through them, so `View_BoxReveal`
 and the banker's thinking time both end early on a button press.
 
+**One beat is three shots and still one counter.** `View_BankerOffer` runs the
+phone ringing on the contestant's table, then the cutaway to the man who
+answered it, then the table again with the number on it — and all three come off
+`bankerOfferDelay`, with `screen_playing_banker_ringing` the single test the
+camera, the set dressing and the caption key off. A second counter would be a
+second thing a skip has to unwind, and `src/autoplay.c` waits this one out.
+Anything else that wants a beat in two halves should do it the same way.
+
+The result of a finished game goes on the session board from the `View_GameOver`
+case in `screen_playing_change_view`, which is the one place that has already
+worked out what the player actually walks away with. The board lives on `State`
+because that outlives screens; there is no persistence of any kind in this game.
+
 ## Conventions that will bite you
 
 **Every `rdpq_text_printf` starts with `^00`.** That is rdpq's style selector
@@ -201,6 +217,36 @@ without it inherits whatever style ran last.
 **Escape `$` as `$$` in text.** rdpq treats `$` as a font-selection escape, so
 money goes through `money_format` (`src/ui/money.c`), which doubles it. Prize
 strings printed any other way will eat characters.
+
+**Prompts are glyphs, not prose.** `ui_prompt_row` (`src/ui/prompt.h`) takes
+`{button, label}` pairs and draws the controller's own coloured buttons beside
+the words. Two things about it are load-bearing. It lays a row out *exactly*,
+because `rdpq_text_printn` returns the pen advance — so pass one prints the
+words and records where each glyph goes, and pass two uploads the atlas once
+and draws a rectangle per glyph, which is one texture load for the row instead
+of one per glyph. And it calls `scene_2d_restore()` first, because **`rdpq_font`
+leaves its own combiner behind**: a monochrome face is drawn as the style's
+colour multiplied by the glyph's alpha, and nothing puts the standard combiner
+back, so a sprite drawn after any text comes out as a flat silhouette in that
+text's colour. The first build of this drew ten perfectly shaped grey buttons.
+
+**A panel is not a fill rectangle, and `src/ui/panel.c` is the only place that
+knows it.** Fill mode is a different cycle type and writes no depth whatever the
+Z bits say, so a panel drawn that way in the early 2D pass is painted straight
+over by the set. The settings screen hand-rolled `rdpq_set_mode_fill` and its
+panel was simply not there — the rows were read against a lit studio floor for
+as long as that screen has existed. Go through `ui_panel`, `ui_panel_accent` or
+`ui_panel_bar`.
+
+**`rdpq_fill_rectangle` is exclusive on the far edge.** A rule written
+`y0..y0` is zero pixels tall and draws nothing, with no error. Every one-pixel
+rule in this game is `y0..y0+1`.
+
+**"Drawn later" wins, because the 2D pass claims depth rather than sorting.**
+Two HUD elements that overlap are not blended and not z-sorted: the second one
+covers the first. That is how a prompt strip at the bottom of a 180-line frame
+came to paint over the last row of the menu, and it is why any list that has to
+fit a short frame hangs from the bottom of the space rather than the top of it.
 
 **There are three fonts, and the `FONT_SIZE_*` aliases now really differ.**
 `FONT_ID_DISPLAY` is Anton at 28px with a 1px outline (headings, the logo),
@@ -317,6 +363,28 @@ have.
 - **The C buttons on the menu walk all six cameras** and hide the 2D menu while
   they do. Framing a camera otherwise means playing far enough into a game to
   trigger it.
+- **One view can be several shots, and `studio_begin_cut` is what makes that
+  free.** The menu is four framings on a timer and the offer camera is two with
+  a ramp between them, and neither is a new `StudioView` — which matters,
+  because a new view would mean revisiting every placement mask. Anything that
+  changes what the live camera is looking at calls `studio_begin_cut` first: it
+  captures the outgoing shot *and* the outgoing lighting, so a framing change
+  blends exactly like a view change.
+- **Lighting is per camera and rides the cut.** `scene_set_lighting` takes an
+  ambient term and two directional lights, `studio_light_for` picks a mood per
+  view, and `studio_apply_camera` blends between them over the same twelve
+  frames. `direction` is the direction the light *travels*. Without the blend, a
+  cut into the banker's cold corner changes the colour of the whole room in one
+  frame and reads as a fault. The second light is the one thing in this game's
+  presentation charged by the *vertex* rather than by the pixel — t3d lights on
+  the RSP — so it is behind `PerfPart_Light` and is unmeasured on hardware.
+- **A framing has to be checked against what is actually placed, and against
+  where the host is standing.** He is at z = 1.35 on the menu, in the middle of
+  the front of the room, so a camera that looks at the table or the board from
+  the room's centre goes through him: two of the four menu shots did, and one of
+  them had the lens half a metre from his chest. The menu also does not place
+  the left-hand show model or the large cash stack, which were taken off it for
+  frame time.
 - **A pose belongs to a model, not to a copy of it.** Every instance shares one
   skeleton, so one of twenty-six cases cannot open on its own. Wanting one copy
   of something to move means a second model (`case_reveal` beside
@@ -391,6 +459,13 @@ The ROM filesystem is generated from `assets/` by the Makefile — PNGs become
 its output after its input, so each rule moves it). Drop a new PNG
 in `assets/` and it is packed automatically; no Makefile edit needed. Load with
 `sprite_load("rom://name.sprite")` and free with `sprite_free`.
+
+`assets/buttons.png` is 64x32 rather than 64x64 for one reason: `AUTO` picks the
+format, and the worst it can pick for that image is RGBA16, which at 64x32 is
+exactly the RDP's 4 KB of texture memory and therefore still uploadable in one
+piece. (It picks CI4, at 3 KB with the palette.) A 64x64 UI atlas would need a
+Makefile rule of its own to force the format. `make sprites` regenerates it;
+`make textures` is the *model* textures and writes somewhere else.
 
 Model assets go through a second set of rules: `assets/models/*.png` becomes a
 `.sprite` at `--format CI4` rather than `AUTO` (a 64x64 CI4 texture is 2 KB of
@@ -597,6 +672,12 @@ do not assume they are intentional either.
 - **Nearest-first draw order is in the tree, off, and unmeasured.**
   `PerfPart_FrontToBack`. It renders identically under `ares`; nobody knows
   whether it is worth anything.
+- **The presentation pass of 2026-08-20 is emulator-verified and nothing else.**
+  The second light (`PerfPart_Light`), the button glyph rows, the panels behind
+  every heading and status line, the four menu framings and the phone shot were
+  all built and checked under `ares`, which cannot price a frame. The light is
+  the only one of them with a per-vertex cost and it is the one to switch off
+  first if a console session comes back short.
 
 - **The input API is deprecated.** `struct controller_data` /
   `controller_init` / `controller_scan` / `get_keys_down` are what the build

@@ -28,7 +28,8 @@ the whole of `assets/`**, models and UI sprites alike.
 | Command | Does | Safe to run |
 |---|---|---|
 | `make models` | every `.blend` → `.glb` | always |
-| `make textures` | regenerates the placeholder `.png`s | overwrites hand-painted textures |
+| `make textures` | regenerates the placeholder model `.png`s | overwrites hand-painted textures |
+| `make sprites` | regenerates the 2D UI `.png`s in `assets/` | overwrites `assets/buttons.png` |
 | `make blends` | regenerates every `.blend` from scratch | **destroys all hand modelling** |
 
 `make blends` is the bootstrap that produced the current placeholders. It is
@@ -149,6 +150,50 @@ smooth. Anton is an outline face and is the only one that should be scaled.
 `^01` highlight, `^02` dim, `^03` money). Styles are per font in rdpq, so
 `game_register_font` applies the same palette to each face; a style added to one
 and not the others silently draws in whatever ran last.
+
+## The wall, and the only band of it anybody sees
+
+`studio_wall.png` is the one texture where the layout is not a matter of taste,
+and it was got wrong once by reasoning about heights.
+
+The cases stand 2.34 units up a 4.5 unit wall, so "everything below about row 31
+is behind the board" looks like arithmetic. It is not, because the wall is two
+units further from the working camera than the board is and perspective moves
+the line. Measured off a captured frame instead — texture rows 1 and 36 land at
+screen rows 32 and 95 — **a texture row is about 1.8 screen rows, and the top of
+the case grid is at texture row 22.**
+
+So the lighting rig, the audience and the lit rail all live in the first
+twenty-seven rows of that image and the rest is dark wall nobody sees. Put the
+crowd anywhere below that and it is behind the cases, which is exactly where the
+version it replaced was.
+
+Two more rules that texture has to keep:
+
+- **It tiles four times across each wall**, so every horizontal feature has to
+  be periodic over sixty-four pixels. The audience pitch is eight for that
+  reason: a pitch that does not divide 64 leaves one gap of the wrong width at
+  each seam, four times across the back wall. Rows stagger by half a pitch
+  instead of using different pitches.
+- **S wraps and T does not.** Wrapping T as well would blend the stage lights
+  along the top edge into the crowd along the bottom one.
+
+## Button prompt glyphs
+
+`assets/buttons.png`, written by `tools/gen_ui_sprites.py` and regenerated with
+`make sprites`. Ten 12x12 cells, five to a row, in the order of the `UiButton`
+enum in `src/ui/prompt.h` — the two files have to agree about the size, the
+stride and the order, exactly like the case-number atlas and its anchors do.
+
+It is **64x32 and that is a decision**. `assets/*.png` is converted with
+`mksprite --format AUTO`, so the format is chosen for us; the worst AUTO can
+pick for this image is RGBA16, which at 64x32 is exactly the RDP's 4 KB of
+texture memory and therefore still uploadable in one piece. A 64x64 UI atlas
+would need a Makefile rule of its own to force CI4.
+
+To change a glyph, edit the painter in `tools/gen_ui_sprites.py` and run
+`make sprites`. To add one, add a painter to `GLYPHS` *and* a matching entry at
+the same index of `UiButton`.
 
 ## Triangle counts
 

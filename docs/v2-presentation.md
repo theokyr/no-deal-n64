@@ -221,6 +221,7 @@ mapping from inventory to file, where it is not obvious:
 | `CHAR_host` / `CHAR_model` | `host` and `showmodel`, two source characters rather than one re-textured mesh — the pipeline reads the texture path out of the model file, so sharing a mesh across textures needs a C-side override that does not exist yet |
 | `CHAR_banker` | `banker`, a billboard with a two-bone sway |
 | `PROP_trash` ×5 | `trash_duck`/`_apple`/`_banana` billboards, `trash_spoon`/`_pencil` extruded, one shared atlas |
+| — | `assets/buttons.png`, a 2D controller glyph atlas the inventory did not anticipate either; see section 14 |
 
 **Three assets added since (2026-08-19)**, none of which the inventory
 anticipated:
@@ -279,6 +280,16 @@ time and the final reveal early.
 `studio_camera_set` takes a view, not a position: the studio owns where each
 camera is, how it drifts and when it is blending, and a screen may call it
 every frame.
+
+**Amended (2026-08-20): a view is not always one shot.** C6 is four framings on
+a five-and-a-half-second timer — the orbit, the table with the joke prizes on
+it, a crane over the case wall, and a three-quarter on the host — and C3 is two
+with a ramp between them, wide for the offer and tight on the telephone while it
+rings. Neither is a new `StudioView`, because a new view means revisiting every
+placement mask in `studio.c` for the sake of a camera position. `studio_begin_cut`
+is the one place a blend starts, so a framing change behaves exactly like a view
+change; and C4's dolly is 105 frames rather than 150, because the cutaway is now
+the second half of the banker beat rather than all of it.
 
 ## 6. The case-number problem
 
@@ -503,10 +514,17 @@ docs/
    because a Tiny3D pose lives in the model's skeleton and every copy shares
    it — animating `case_closed` opens all twenty-six at once. `case_open`, the
    flat one, is now menu dressing only.
-7. **New:** the lighting pass. Everything is lit by one fixed key and a lot of
-   ambient, set in `scene_frame_begin` and never touched since. A game show set
-   is the most theatrically lit room there is, and the banker cutaway already
-   shows what a second, differently-placed light would buy.
+7. ~~**New:** the lighting pass.~~ **Answered (2026-08-20): two lights and a
+   mood per camera.** `SceneLighting` carries an ambient term, a warm key from
+   the front left and a cool fill from the other side; `studio_light_for` picks
+   a mood per `StudioView` and `studio_apply_camera` blends between them across
+   the same twelve-frame cut the camera uses, because otherwise a cut into the
+   banker's cold corner recolours the whole room in one frame and reads as a
+   fault. The ambient term came *down* to make room for the two lights — the old
+   value was doing most of the lighting by itself, which is why nothing on this
+   set had a lit side and a dark side. It is the only part of this game's
+   presentation charged by the vertex rather than by the pixel (t3d lights on
+   the RSP), so it sits behind `PerfPart_Light` and has never run on hardware.
 8. **New:** the deprecated input API. `screen_playing_board_input` now calls
    `get_keys_pressed` as well as taking `get_keys_down`, so the held-button
    path has joined the list of things a `joypad_*` migration has to move.
@@ -682,3 +700,57 @@ rather than reacted to. Nothing under `src/scene/` includes `src/logic/`, and
 adding a way for the set to react to the game means adding a field rather than
 an include. It is also why there is no event to miss and no ordering to get
 wrong when a beat is skipped.
+
+## 14. What a polish pass showed (2026-08-20)
+
+Sections 11 to 13 were about getting the game onto the set. This one is about
+how it *reads*, and almost everything in it was found by looking at a captured
+frame rather than by reasoning about the code.
+
+**Half of a presentation bug is a thing that is not there at all.** Three of
+them, all silent:
+
+- The settings screen's panel was drawn with `rdpq_set_mode_fill`, and fill mode
+  writes no depth whatever the Z bits say. Since section 6a of
+  `docs/v2-performance.md` moved the 2D pass in front of the set, "on top" is
+  depth — so that panel had simply not existed for as long as the reordering
+  has, and its rows were being read against a lit studio floor with a person
+  walking through them. `src/ui/panel.c` is now the only place that decides what
+  a panel is.
+- A caret built out of `rdpq_fill_rectangle(x0, y0, x1, y0)` is zero pixels tall.
+  The far edge is exclusive.
+- A sprite drawn after any text comes out as a silhouette in that text's colour,
+  because `rdpq_font` sets its own combiner from inside its atlas block and
+  nothing puts the standard one back. The button glyphs arrived as ten
+  perfectly shaped grey buttons.
+
+**The audience was in the wrong half of its own texture, and heights are the
+wrong way to work out which half.** The cases stand 2.34 units up a 4.5 unit
+wall, which says the crowd belongs below row 31 — and the wall is two units
+further from the camera than the board is, so perspective puts the case tops at
+texture row 22 instead. Measured off a frame: rows 1 and 36 land at screen rows
+32 and 95. The whole audience was behind the board.
+
+**A framing has to be checked against where the host is standing.** He is at
+z = 1.35 on the menu, in the middle of the front of the room, and two of the
+four menu shots went through him — one with the lens half a metre from his
+chest. There is no substitute for the capture.
+
+**A beat that plays off camera is not a beat.** The telephone rang for a
+hundred and fifty frames while the camera was in the banker's office, so the one
+level-shaped cue in the game and the handset animation authored for it both
+happened where nobody could see them. It is three shots off the same counter
+now. Then the shot had no visible telephone in it, because the prop is a
+thumbnail from the offer camera — so the offer camera gained a second framing,
+and the prop moved forward and grew by a quarter. An oversized prop is what a
+television set does about exactly this.
+
+**Prompts are the cheapest polish in the game.** Every prompt was prose; they
+are the controller's own coloured buttons now, out of one 64x32 atlas, laid out
+exactly because `rdpq_text_printn` returns its pen advance. One texture load per
+row.
+
+What is *not* answered here is what any of it costs. Every frame in this pass
+came out of `ares`, which cannot price a frame; the second light is the only
+change with a per-vertex cost and it is the first thing to switch off if a
+console session comes back short.

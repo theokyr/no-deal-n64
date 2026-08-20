@@ -96,7 +96,8 @@ order of how much hand work they discard:
 | Command | Does | Needs |
 |---|---|---|
 | `make models` | every `.blend` → `.glb`, after editing art | Blender |
-| `make textures` | regenerates the placeholder textures | Python + Pillow |
+| `make textures` | regenerates the placeholder model textures | Python + Pillow |
+| `make sprites` | regenerates the 2D UI sprites (the button glyphs) | Python + Pillow |
 | `make blends` | regenerates every `.blend` from scratch — **destructive** | Blender |
 | `make songs` | merges Ableton's per-part MIDI into one file per song | Python |
 | `make bank` | trims a SoundFont to the instruments the songs play | Python |
