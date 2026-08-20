@@ -81,6 +81,9 @@ State *state_create()
     State *state = (State *)malloc(sizeof(*state));
     if (!state) return NULL; // Allocation check
 
+    state->scoreCount = 0;
+    state->gamesPlayed = 0;
+
     // Initialize all screen state pointers to NULL
     state->screenMenuState = NULL;
     state->screenPlayingState = NULL;
@@ -99,6 +102,37 @@ State *state_create()
     state->currentScreen = ScreenMenu; // Start with menu
     state_create_current_screen(state);
     return state;
+}
+
+void state_record_result(State *pState, SessionResult result)
+{
+    if (!pState) return;
+
+    ++pState->gamesPlayed;
+
+    // An insertion sort into a five-entry array, which is the whole algorithm
+    // this needs and is shorter than the loop that would call a sort.
+    int slot = pState->scoreCount;
+    if (slot >= STATE_SCORE_COUNT)
+    {
+        // The table is full. Only a result that beats the last entry gets in,
+        // and it takes that entry's place.
+        if (result.amount <= pState->scores[STATE_SCORE_COUNT - 1].amount) return;
+        slot = STATE_SCORE_COUNT - 1;
+    }
+    else
+    {
+        ++pState->scoreCount;
+    }
+
+    // Walk it up past everything it beats. Strictly greater, so an equal score
+    // arriving later sits below the one already there.
+    while (slot > 0 && result.amount > pState->scores[slot - 1].amount)
+    {
+        pState->scores[slot] = pState->scores[slot - 1];
+        --slot;
+    }
+    pState->scores[slot] = result;
 }
 
 void update_screen_menu_state()
