@@ -27,6 +27,15 @@ void ui_panel_accent(int x0, int y0, int x1, int y1);
 // hand every time one changes.
 void ui_panel_bar(int x0, int y0, int x1, int y1);
 
+// A hollow rectangle: four rules, and nothing in the middle.
+//
+// A panel drawn behind an opaque sprite is fill nobody sees, and fill is not
+// free here -- the 2D pass runs before the set and claims depth, which means
+// standard mode with a flat combiner rather than fill mode, at four times the
+// cost. A frame around a 64x64 portrait is eight hundred pixels; the panel it
+// replaces is four thousand nine hundred.
+void ui_panel_frame(int x0, int y0, int x1, int y1, int thickness);
+
 // The strip a screen's button prompts are drawn on, against the bottom edge:
 // the same height, colour and gold rule as the playing screen's lower third,
 // so that the four screens agree about where the controls live.

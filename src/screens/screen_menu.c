@@ -17,11 +17,19 @@ sprite_t *ferentinos;
 // src/scene/studio.c all put their subject centre or stage right, precisely so
 // that this column has something to sit against rather than over.
 //
-// It also used to be a face floating in the middle of the picture with the
-// title drawn across its chin -- the portrait is 64x64 at y=30 and the display
-// face is 28px on a baseline at y=100, so the two overlapped by twenty pixels.
+// The column had a card behind it for an afternoon and it went for two reasons
+// at once. It was 142 by 178 -- a rectangle over most of the left half of the
+// picture, on the one screen whose whole job is to show the set off. And it was
+// expensive: the 2D pass runs before the set and claims depth, so a panel is
+// standard mode with a flat combiner rather than fill mode, at four times the
+// cost, and a PAL console measured the menu's 2D pass at six to seven
+// milliseconds of a twenty millisecond frame with it in. The menu was the only
+// camera in the game missing its refresh rate again, for a rectangle.
+//
+// What is kept from that pass is the *layout*: a title, a framed portrait and a
+// list down one side, rather than a face floating in the middle of the picture
+// with the title drawn across its chin.
 #define MENU_PANEL_LEFT 12
-#define MENU_PANEL_RIGHT 154
 #define MENU_ROWS 3
 
 typedef struct
@@ -139,7 +147,11 @@ static void screen_menu_draw_portrait(const MenuLayout *layout)
     const int y = layout->portraitTop;
     const int size = layout->portraitSize;
 
-    ui_panel(x - 3, y - 3, x + size + 2, y + size + 2);
+    // A frame, not a panel. The sprite is opaque and covers everything a panel
+    // behind it would draw, and the frame is what makes the portrait read as a
+    // monitor hanging on the set rather than as a head cut out and stuck on the
+    // picture. Eight hundred pixels against four thousand nine hundred.
+    ui_panel_frame(x - 3, y - 3, x + size + 2, y + size + 2, 3);
 
     // A sprite blit does not reset the colour combiner and rdpq_font does not
     // put the standard one back, so a portrait drawn after any text is a
@@ -167,9 +179,6 @@ void screen_menu_draw(ScreenMenuState *pScreenState)
     static const char *const rows[MENU_ROWS] = {"Start Game", "High Scores", "Settings"};
     const MenuLayout layout = menu_layout();
     const int cursor = pScreenState ? pScreenState->cursorPosition : 0;
-
-    ui_panel_accent(MENU_PANEL_LEFT, layout.titleBase - 30, MENU_PANEL_RIGHT,
-                    layout.firstRow + (MENU_ROWS - 1) * layout.rowPitch + 6);
 
     rdpq_text_printf(NULL, FONT_SIZE_H1, MENU_PANEL_LEFT + 10, layout.titleBase,
                      "^00NO DEAL");
