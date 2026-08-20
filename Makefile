@@ -254,6 +254,7 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 #   make models     .blend -> .glb        after editing art          (safe)
 #   make textures   regenerate the placeholder model PNGs            (overwrites)
 #   make sprites    regenerate the 2D UI PNGs (the button glyphs)    (overwrites)
+#   make preview    render one model flat, to look at                (safe)
 #   make blends     regenerate every .blend from scratch             (DESTRUCTIVE)
 BLENDS := $(wildcard $(MODELS_DIR)/*.blend)
 BLENDER ?= blender
@@ -270,6 +271,28 @@ models:
 textures:
 	$(PYTHON) tools/gen_model_textures.py --out $(MODELS_DIR)
 .PHONY: textures
+
+# One model, rendered flat and head-on, so a texture can be judged before a ROM
+# is built around it. The billboards are the reason: their art is drawn on a
+# square 64x64 grid and shown on a quad that is nothing like square, so the PNG
+# and the picture are different shapes and only this one is the picture.
+#
+#   make preview MODEL=banker            -> build/preview/banker.png
+PREVIEW_DIR := $(BUILD_DIR)/preview
+MODEL ?= banker
+
+# Blender's own output is kept in a log rather than filtered: a stock 5.x
+# install prints an unrelated add-on traceback at startup, and a grep loose
+# enough to hide that is loose enough to hide a real failure too.
+preview:
+	@mkdir -p $(PREVIEW_DIR)
+	@$(BLENDER) --background $(MODELS_DIR)/$(MODEL).blend --factory-startup \
+		--python tools/blender_preview_model.py -- \
+		--out $(PREVIEW_DIR)/$(MODEL).png \
+		> $(PREVIEW_DIR)/$(MODEL).log 2>&1 \
+		|| { cat $(PREVIEW_DIR)/$(MODEL).log; exit 1; }
+	@echo "    [PREVIEW] $(PREVIEW_DIR)/$(MODEL).png"
+.PHONY: preview
 
 # The 2D sprites drawn over the set, which today is the controller glyph atlas
 # the button prompts come out of. Separate from `textures` because that one

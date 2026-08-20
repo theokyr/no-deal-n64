@@ -195,6 +195,31 @@ To change a glyph, edit the painter in `tools/gen_ui_sprites.py` and run
 `make sprites`. To add one, add a painter to `GLYPHS` *and* a matching entry at
 the same index of `UiButton`.
 
+## A billboard's texture is not the picture it shows
+
+`banker.png` is 64x64 and square. The quad it lives on is 1.1 Blender units
+wide and 2.0 tall. The texture is stretched across all of it, so **a texel on
+that quad is 1.82 times taller than it is wide** and the picture the television
+shows is 64 wide by 116 tall. Every round thing drawn on that grid comes out as
+an egg, every line of uniform width is thick across and thin down, and a head
+drawn as wide as its own shoulders reads as a head lying on its side -- which
+once made the whole figure look as though it had been turned ninety degrees,
+with nothing wrong in the geometry, the UVs or the export.
+
+Two ways to look at one before building a ROM around it:
+
+```bash
+make preview MODEL=banker          # build/preview/banker.png
+magick assets/models/banker.png -sample 320x582! /tmp/banker.png
+```
+
+`make preview` renders the .blend flat and head-on through Blender's Workbench
+engine, which is the honest check: it is the quad, with its own UVs, at the
+aspect the game draws it. The `magick` line is the same idea without Blender
+and only holds while the quad's own aspect is 1.82. Neither is a substitute for
+`tools/emu/n64emu.py`, because a silhouette is only as good as what is behind
+it.
+
 ## Triangle counts
 
 There is no verified budget yet — see `docs/v2-presentation.md` section 3 — but

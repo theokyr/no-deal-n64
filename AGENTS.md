@@ -18,6 +18,7 @@ make blends     # regenerate every .blend from scratch -- DESTRUCTIVE
 make songs      # merge assets/music/<song>/*.mid into <song>.mid (needs Python)
 make bank       # trim a SoundFont to the instruments the songs play (needs Python)
 make auditions  # render the music through candidate SoundFonts (needs fluidsynth)
+make preview MODEL=banker   # render one model flat, to look at (needs Blender)
 make emu        # boot the ROM headlessly and capture frames
 make clean
 ```
@@ -764,6 +765,14 @@ wrong bug here:
 - **Crop with nearest-neighbour** — `magick -sample`, never `-scale`. Smooth
   interpolation smears hard pixel edges, and z-fighting then looks exactly like
   affine texture warping.
+- **A wrong-looking billboard is usually not a wrong quad.** The art on one is
+  drawn on a square 64x64 grid and shown on a quad that is not square, so the
+  PNG and the picture are different shapes: on the banker's, a texel is 1.82
+  times taller than it is wide. A silhouette that reads as turned on its side
+  is far more likely to be a head drawn as wide as its shoulders than a
+  rotation or a UV. `make preview MODEL=<name>` renders the quad flat, with its
+  own UVs, at the aspect the game draws it -- look at that before suspecting
+  the geometry. See `docs/authoring.md`.
 - **A wrong-looking animation is usually not a wrong animation.** Prove the clip,
   the export and the runtime separately before retuning any of them: render the
   action headless from the `.blend`, dump the `.glb` animation channels as
