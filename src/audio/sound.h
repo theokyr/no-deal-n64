@@ -163,4 +163,15 @@ float sound_effects_volume(void);
 // False when the bank or the sequences did not load.
 bool sound_available(void);
 
+// Silences everything, and puts it back.
+//
+// This exists for the profiler's sweep and for nothing else. A sounding voice
+// costs real time every frame -- the bank streams from the cartridge and the
+// mixer runs on the same RSP as the renderer -- and how many voices are
+// sounding depends on which bar of the arrangement is playing. So each step of
+// a sweep was sampling a different part of the music, which moved its numbers
+// by more than most of the things the sweep is trying to measure. Silence makes
+// the table comparable; a step that turns the sound back on is what prices it.
+void sound_suspend(bool silent);
+
 #endif

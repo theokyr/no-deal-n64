@@ -4,6 +4,7 @@
 #include <rdpq.h>
 #include <string.h>
 
+#include "audio/sound.h"
 #include "autoplay.h"
 #include "fonts.h"
 #include "rendering.h"
@@ -237,6 +238,10 @@ void perf_parts_all(bool on)
 // baseline step, which is the number the budget question wants: not "the frame
 // costs 27 ms without the cases", but "the cases cost 4 ms".
 
+// How many times the whole table is measured in one session. See the note where
+// a pass ends.
+#define SWEEP_PASSES 2
+
 #define SWEEP_SETTLE_FRAMES 20
 #define SWEEP_MEASURE_FRAMES 60
 
@@ -255,11 +260,13 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_2D_GLYPH_B (PerfPart_Count + 7) // one glyph, a second font
 #define SWEEP_STEP_2D_CI4 (PerfPart_Count + 8)     // a paletted sprite: a TLUT
 #define SWEEP_STEP_WARM (PerfPart_Count + 9)       // the whole HUD, font warmed first
-#define SWEEP_STEP_COUNT (PerfPart_Count + 10)
+#define SWEEP_STEP_SOUND (PerfPart_Count + 10)     // the only step with any sound in it
+#define SWEEP_STEP_COUNT (PerfPart_Count + 11)
 
 typedef struct
 {
     bool running;
+    int pass;    // which time round the table this is
     int step;    // -1 is the baseline, then one per PerfPart
     int frame;   // within the step
     uint32_t accWorkTicks;
@@ -281,9 +288,20 @@ static void sweep_apply(void)
     perf.hudProbe = PerfProbe_Glyph;
     perf.fontWarmup = false;
 
+    // Silent for every step but one. A sounding voice costs real time, and how
+    // many are sounding depends on which bar of the arrangement is playing --
+    // so with the music left running each step sampled a different part of the
+    // song and the whole table moved by a couple of milliseconds between runs,
+    // which is more than most of what it is trying to measure.
+    sound_suspend(sweep.step != SWEEP_STEP_SOUND);
+
     if (sweep.step < 0)
     {
         snprintf(sweep.label, sizeof(sweep.label), "baseline");
+    }
+    else if (sweep.step == SWEEP_STEP_SOUND)
+    {
+        snprintf(sweep.label, sizeof(sweep.label), "sound on");
     }
     else if (sweep.step == SWEEP_STEP_WIDE)
     {
@@ -381,6 +399,7 @@ void perf_sweep_stop(void)
     scene_set_antialias(false);
     perf.hudProbe = PerfProbe_Glyph;
     perf.fontWarmup = false;
+    sound_suspend(false);
 }
 
 bool perf_sweep_running(void)
@@ -443,11 +462,26 @@ void perf_sweep_update(void)
     ++sweep.step;
     if (sweep.step >= SWEEP_STEP_COUNT)
     {
-        debugf("sweep: done; baseline %lu us of work, vsync %lu us\n",
+        debugf("sweep: pass %d done; baseline %lu us of work, vsync %lu us\n",
+               sweep.pass + 1,
                (unsigned long)sweep.baseWorkUs,
                (unsigned long)(display_get_refresh_rate() > 0.0f
                                    ? (uint32_t)(1000000.0f / display_get_refresh_rate())
                                    : 0));
+
+        // Round again. A single pass cannot tell a two-millisecond effect from
+        // two milliseconds of drift, and the moment the game came close to
+        // fitting inside a PAL frame the table started producing rows that
+        // could not be true -- the value ladder costing more than the whole
+        // studio shell. Two passes of the same table in one session is the
+        // cheapest way to know which rows are measurements.
+        if (++sweep.pass < SWEEP_PASSES)
+        {
+            sweep.step = -1;
+            sweep_apply();
+            return;
+        }
+
         perf_sweep_stop();
         return;
     }

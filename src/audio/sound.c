@@ -523,3 +523,32 @@ void sound_pump(void)
     if (!sound.ready) return;
     mixer_try_play();
 }
+
+// The cue and the room tone at the moment the sweep silenced them, so that
+// putting them back does not need the screens to be asked.
+static SoundMusic suspendedCue = SoundMusic_None;
+static bool suspendedRoom = false;
+static bool suspended = false;
+
+void sound_suspend(bool silent)
+{
+    if (!sound.ready || silent == suspended) return;
+    suspended = silent;
+
+    if (silent)
+    {
+        suspendedCue = sound.cue;
+        suspendedRoom = sound.looping[SoundLoop_Room];
+        sound_music(SoundMusic_None);
+        sound_close_player(&sound.cuePlayer);
+        for (int id = 0; id < SoundLoop_Count; ++id) sound_loop((SoundLoop)id, false);
+        for (int ch = SOUND_SFX_FIRST; ch < SOUND_SFX_FIRST + SOUND_SFX_VOICES; ++ch)
+        {
+            mixer_ch_stop(ch);
+        }
+        return;
+    }
+
+    sound_loop(SoundLoop_Room, suspendedRoom);
+    sound_music(suspendedCue);
+}
