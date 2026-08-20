@@ -286,34 +286,149 @@ def valuenums():
 
 # --- Sets ------------------------------------------------------------------
 
+# The studio's own tones, kept out of the shared palette above because they
+# only ever appear on the two surfaces that make up the room.
+FLOOR_DARK = (18, 20, 46, 255)
+FLOOR_MID = (34, 40, 84, 255)
+FLOOR_POOL = (58, 70, 132, 255)
+FLOOR_HOT = (86, 102, 168, 255)
+FLOOR_GRID = (26, 30, 62, 255)
+
+CROWD_BACK = (38, 41, 70, 255)
+CROWD_MID = (62, 67, 104, 255)
+CROWD_FRONT = (100, 107, 146, 255)
+CROWD_STEP = (14, 15, 34, 255)
+BEAM = (40, 46, 92, 255)
+FASCIA = (30, 36, 76, 255)
+
+
 def studio_floor():
-    image = new_image(NAVY)
+    """A lit stage floor: one pool of light in the middle, dark at the edges.
+
+    The floor quad is twelve units across and this texture covers it once, so
+    the middle of the image is the middle of the room and the rings really do
+    read as a pool rather than as a pattern. The grid is what tells you the
+    camera is moving; it is drawn *under* the light so that it fades out into
+    the dark corners the way a painted floor does, rather than sitting on top
+    of everything at one contrast like graph paper.
+    """
+    image = new_image(FLOOR_DARK)
     draw = ImageDraw.Draw(image)
-    # A radial-ish pool of light in the middle, faked with two rings, plus a
-    # grid so the floor reads as a floor when the camera moves.
-    draw.ellipse([8, 8, 55, 55], fill=BLUE)
-    draw.ellipse([20, 20, 43, 43], fill=(70, 82, 150, 255))
+
+    # Four rings rather than a gradient. Sixteen colours is the whole budget
+    # and a dithered ramp quantises into bands anyway, so the bands are drawn
+    # deliberately and spaced so the steps land where the falloff is steep.
+    for radius, colour in ((31, FLOOR_MID), (23, FLOOR_POOL), (13, FLOOR_HOT)):
+        draw.ellipse([32 - radius, 32 - radius, 32 + radius - 1, 32 + radius - 1],
+                     fill=colour)
+
+    # The grid, drawn last but only in the dark half: inside the hot centre it
+    # would be a lit floor with lines painted on it, which is a warehouse.
     for i in range(0, SIZE, 16):
-        draw.line([(i, 0), (i, SIZE)], fill=NAVY)
-        draw.line([(0, i), (SIZE, i)], fill=NAVY)
+        draw.line([(i, 0), (i, SIZE)], fill=FLOOR_GRID)
+        draw.line([(0, i), (SIZE, i)], fill=FLOOR_GRID)
+    draw.ellipse([32 - 13, 32 - 13, 32 + 12, 32 + 12], fill=FLOOR_HOT)
+    draw.ellipse([32 - 6, 32 - 6, 32 + 5, 32 + 5], fill=(104, 122, 190, 255))
     return image
 
 
+# The wall tiles four times across each wall (WALL_REPEATS in
+# tools/blender_build_assets.py), so every horizontal feature has to be
+# periodic over the sixty-four pixels of this image. That is why the audience
+# pitch is eight and not nine: a pitch that does not divide 64 leaves one gap
+# of the wrong width at every seam, four times across the back wall, and it is
+# the only defect in the picture that a player will find by looking at it
+# twice. The rows are staggered by half a pitch instead, which is what puts a
+# head behind every gap and is how real seating is laid out anyway.
+CROWD_PITCH = 8
+
+
+def _crowd_row(draw, base, headRadius, shoulders, colour):
+    """One tier of head-and-shoulder silhouettes, drawn across the seam.
+
+    Positions run from one pitch before the left edge to one past the right,
+    so the half figure at one edge completes the half at the other. Alternate
+    people are a pixel smaller and sit a pixel lower, which is the difference
+    between a crowd and a comb -- and it stays periodic, because two pitches
+    is sixteen and sixteen divides sixty-four.
+    """
+    for index, x in enumerate(range(-CROWD_PITCH * 2, SIZE + CROWD_PITCH * 2,
+                                    CROWD_PITCH)):
+        odd = index % 2
+        half = (shoulders - odd) // 2
+        top = base + odd
+        radius = headRadius - odd
+        # Shoulders first, and deep: the row in front is drawn after this one
+        # and covers the bottom of it, which is what makes a rake read as a
+        # rake rather than as three rows of the same thing.
+        draw.rectangle([x - half, top, x + half, base + 8], fill=colour)
+        draw.ellipse([x - radius, top - radius * 2, x + radius, top], fill=colour)
+
+
 def studio_wall():
+    """Back and side walls: a lighting rig, a raked audience, a lit fascia.
+
+    **Only the top third of this image is ever seen from the working camera**,
+    and that is the whole layout. The cases stand 2.34 units up a 4.5 unit
+    wall, but the wall is two units further from the camera than the board is,
+    so perspective puts the case tops at about row 22 of this texture rather
+    than at the row the arithmetic on heights alone suggests. Everything below
+    that is behind the board.
+
+    The first version of this was drawn from the heights and put the audience
+    at rows 8 to 35 -- which lands it *behind the cases*, exactly where the
+    three rows of grey ellipses it replaced were. The number that matters was
+    measured off a frame instead: rows 1 and 36 of the texture land at screen
+    rows 32 and 95, so a texture row is about 1.8 screen rows and row 22 is the
+    top of the board.
+
+    So the lamps, the crowd and the rail all live in the first twenty-seven
+    rows, and the rest is dark wall that costs nothing because nobody sees it.
+
+    The lamps' beams are drawn *before* the crowd. There is no alpha blending
+    on this machine without sorting triangles, so a beam over a head is a
+    triangle painted over a head; drawn first, the crowd stands in front of the
+    light, which is also what it does in a television studio.
+    """
     image = new_image(NAVY)
     draw = ImageDraw.Draw(image)
-    # Top third: stage lights. Middle: the show logo bar. Bottom: audience.
-    draw.rectangle([0, 0, 63, 17], fill=BLACK)
-    for x in range(4, 64, 10):
-        draw.ellipse([x, 3, x + 5, 9], fill=GOLD)
-        draw.polygon([(x + 2, 9), (x - 2, 17), (x + 7, 17)], fill=AMBER)
-    draw.rectangle([0, 18, 63, 30], fill=BLUE)
-    draw.rectangle([6, 21, 57, 27], fill=CYAN)
-    # Audience: rows of heads, darker further back.
-    for row, (top, colour) in enumerate(((31, DARKGREY), (42, GREY), (53, DARKGREY))):
-        for x in range(-2 + row * 3, 66, 9):
-            draw.ellipse([x, top, x + 6, top + 6], fill=colour)
-            draw.rectangle([x - 1, top + 5, x + 7, top + 10], fill=BLACK)
+
+    # --- Below the fascia: the part the case grid stands in front of. --------
+    draw.rectangle([0, 32, 63, 63], fill=(20, 22, 50, 255))
+    for x in range(0, SIZE, CROWD_PITCH * 2):
+        draw.rectangle([x + 6, 34, x + 9, 62], fill=(30, 36, 78, 255))
+
+    # --- The truss and what hangs off it. -----------------------------------
+    draw.rectangle([0, 0, 63, 6], fill=BLACK)
+    draw.rectangle([0, 0, 63, 1], fill=DARKGREY)
+
+    # --- The audience: three tiers, front lightest, front drawn last. -------
+    #
+    # The dark band goes down first. The wall's own navy is close enough to the
+    # back row's tone that without it the gaps between people disappear and
+    # three tiers read as one soft mass: a silhouette needs something to be
+    # silhouetted against.
+    draw.rectangle([0, 6, 63, 27], fill=CROWD_STEP)
+
+    # Beams, fanning down out of each housing and stopping in the crowd. Every
+    # sixteen pixels, which divides 64 and therefore tiles.
+    for x in range(0, SIZE, 16):
+        draw.polygon([(x + 6, 6), (x + 1, 20), (x + 13, 20)], fill=BEAM)
+    _crowd_row(draw, 12, 2, 7, CROWD_BACK)
+    _crowd_row(draw, 17, 2, 8, CROWD_MID)
+    _crowd_row(draw, 22, 3, 9, CROWD_FRONT)
+
+    # --- The fascia: a rail in front of the front row, with a lit strip. ----
+    draw.rectangle([0, 27, 63, 32], fill=FASCIA)
+    draw.rectangle([0, 28, 63, 30], fill=CYAN)
+    for x in range(0, SIZE, 16):
+        draw.rectangle([x + 2, 31, x + 5, 31], fill=GOLD)
+
+    # --- The housings, last, so nothing is drawn over a lamp. ---------------
+    for x in range(0, SIZE, 16):
+        draw.rectangle([x + 2, 1, x + 11, 4], fill=DARKGREY)
+        draw.rectangle([x + 4, 4, x + 9, 6], fill=GOLD)
+        draw.rectangle([x + 5, 5, x + 8, 6], fill=(255, 244, 210, 255))
     return image
 
 
@@ -331,20 +446,82 @@ def valueboard():
     return image
 
 
+# The office backdrop is a 64x64 texture on a quad six units wide and 3.2
+# tall, so everything on it is stretched sideways by about 1.9. A circle drawn
+# here comes out an ellipse -- which is how the previous version's desk lamp
+# ended up as a fried egg in the middle of the frame. Anything that has to read
+# as round is therefore drawn about half as wide as it is tall.
+OFFICE_WALL = (34, 31, 42, 255)
+OFFICE_CEILING = (20, 19, 26, 255)
+OFFICE_FRAME = (60, 56, 70, 255)
+SKY_HIGH = (150, 170, 210, 255)
+SKY_LOW = (96, 116, 158, 255)
+SKYLINE = (44, 48, 74, 255)
+BLIND = (66, 78, 108, 255)
+LAMP_GLOW = (86, 66, 40, 255)
+OFFICE_FLOOR = (26, 23, 30, 255)
+
+
 def banker_office():
-    image = new_image(BLACK)
+    """The cutaway: a window, a lamp, and as little else as will hold a frame.
+
+    The window is deliberately the brightest thing in the texture, because the
+    banker is a black silhouette standing in front of it and a dim window would
+    swallow him whole. Everything else is a shape that says "an office at
+    night" from twenty feet away: blinds, a skyline with a few lit windows in
+    it, a lamp throwing a cone down the wall, and a clock.
+
+    There is no desk in here. The office has a real one -- a box in front of
+    this quad -- and the previous version painted a second one across the
+    bottom of the backdrop, so the shot had two desks at two heights.
+    """
+    image = new_image(OFFICE_WALL)
     draw = ImageDraw.Draw(image)
-    draw.rectangle([0, 0, 63, 40], fill=(34, 30, 40, 255))
-    draw.rectangle([0, 41, 63, 63], fill=DARKBROWN)
-    # Venetian blinds with city light behind them. The window is deliberately
-    # the brightest thing in the texture: the banker is a black silhouette
-    # standing in front of it, and a dim window would swallow him whole.
-    draw.rectangle([28, 4, 61, 36], fill=(150, 170, 210, 255))
-    for y in range(4, 37, 4):
-        draw.line([(28, y), (61, y)], fill=(70, 82, 112, 255))
-    # A desk lamp's pool of light on the left.
-    draw.ellipse([2, 18, 26, 38], fill=(58, 48, 40, 255))
-    draw.ellipse([8, 24, 20, 33], fill=AMBER)
+    draw.rectangle([0, 0, 63, 5], fill=OFFICE_CEILING)
+    draw.rectangle([0, 50, 63, 63], fill=OFFICE_FLOOR)
+    draw.rectangle([0, 48, 63, 49], fill=OFFICE_FRAME)
+
+    # --- The window ---------------------------------------------------------
+    draw.rectangle([3, 7, 34, 45], fill=OFFICE_FRAME)
+    draw.rectangle([5, 9, 32, 43], fill=SKY_HIGH)
+    draw.rectangle([5, 27, 32, 43], fill=SKY_LOW)
+
+    # A skyline along the bottom of the glass, with a handful of lit windows.
+    for x, height in ((5, 9), (10, 14), (15, 6), (19, 17), (25, 11), (29, 7)):
+        draw.rectangle([x, 43 - height, x + 3, 43], fill=SKYLINE)
+    for x, y in ((6, 38), (11, 34), (20, 31), (21, 37), (26, 36), (30, 40)):
+        draw.point((x, y), fill=GOLD)
+
+    # Blinds, over the whole pane. Every third row, because at every fourth the
+    # slats read as a ladder and at every second the glass goes dark.
+    for y in range(10, 44, 3):
+        draw.line([(5, y), (32, y)], fill=BLIND)
+    # The cord and the headrail, which is what says "blinds" rather than
+    # "striped window".
+    draw.rectangle([5, 9, 32, 10], fill=OFFICE_FRAME)
+    draw.line([(30, 11), (30, 46)], fill=OFFICE_FRAME)
+
+    # --- The clock ----------------------------------------------------------
+    # Six wide and eleven tall, which comes out round once the quad has
+    # stretched it.
+    draw.ellipse([38, 10, 44, 21], fill=OFFICE_FRAME)
+    draw.ellipse([39, 12, 43, 19], fill=(200, 196, 186, 255))
+    draw.line([(41, 16), (41, 13)], fill=BLACK)
+    draw.line([(41, 16), (43, 17)], fill=BLACK)
+
+    # --- The lamp, and the cone it throws down the wall ---------------------
+    #
+    # A cone, and it has to *taper*. The first version was two stacked
+    # trapezoids with near-parallel sides in a mid brown, which does not read
+    # as light at all -- from across the room it was a figure in a robe
+    # standing beside the window. Light is a narrow shaft inside a wide dim
+    # wash, both starting at a point and both getting darker downwards.
+    draw.polygon([(53, 21), (57, 21), (63, 52), (46, 52)], fill=(58, 48, 36, 255))
+    draw.polygon([(53, 21), (57, 21), (60, 44), (49, 44)], fill=LAMP_GLOW)
+    draw.polygon([(54, 21), (56, 21), (58, 34), (51, 34)], fill=(146, 112, 62, 255))
+    # The shade, and the lit strip under its rim.
+    draw.polygon([(52, 13), (58, 13), (61, 21), (49, 21)], fill=(46, 42, 52, 255))
+    draw.rectangle([50, 20, 60, 21], fill=(255, 236, 178, 255))
     return image
 
 
@@ -465,12 +642,29 @@ def trash():
 
 
 def banker():
-    """A silhouette on transparent background -- the cheapest asset in the game."""
+    """A silhouette on transparent background -- the cheapest asset in the game.
+
+    He is now holding a handset to his ear, which is the whole point of the
+    shot: the beat before this one is a telephone ringing on the contestant's
+    table, and the cut is supposed to answer it. A silhouette cannot act, so
+    the only way it can say "this is the man on the other end" is for the
+    outline of his head to have a telephone sticking out of it.
+    """
     image = new_image(CLEAR)
     draw = ImageDraw.Draw(image)
     draw.ellipse([22, 4, 42, 24], fill=BLACK)                       # head
     draw.polygon([(16, 62), (18, 30), (32, 24), (46, 30), (48, 62)], fill=BLACK)
     draw.polygon([(32, 30), (28, 62), (36, 62)], fill=(30, 28, 36, 255))  # shirt
+    # The arm. What reads at this size is the *elbow*, not the handset: an arm
+    # drawn up the side of the torso is a wider torso, and a handset drawn over
+    # the head is a lumpy head. Both were tried. So the elbow swings out to the
+    # edge of the figure and the forearm comes back up to the ear, which puts a
+    # wedge of daylight between the two and gives the outline a corner in it
+    # that nothing else on this set has.
+    draw.line([(45, 30), (58, 37)], fill=BLACK, width=7)
+    draw.line([(58, 37), (43, 17)], fill=BLACK, width=6)
+    # The handset, across the ear and out past the top of the head.
+    draw.line([(36, 6), (45, 20)], fill=BLACK, width=6)
     return image
 
 
