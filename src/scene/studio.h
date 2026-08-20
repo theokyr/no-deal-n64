@@ -179,11 +179,24 @@ typedef struct
 
     // --- Camera -------------------------------------------------------------
     StudioView view;
+
+    // Which of the menu's framings is live, and how long it has been. The menu
+    // is one StudioView and several shots: a single slow orbit is a screensaver
+    // by the third time a player sees it, and the set has more in it than one
+    // camera can hold. Changing the framing goes through the same cut the views
+    // do, so it blends rather than jumps.
+    int menuShot;
+    int menuShotFrames;
     // Where the camera was when the current cut started, and how far through
     // that cut we are. The destination is not stored: it is recomputed every
     // frame, so a view that moves under its own steam (the menu orbit, the
     // banker dolly) keeps moving while the cut to it is still resolving.
     StudioShot cutFrom;
+    // The lighting the outgoing shot was under, blended over the same twelve
+    // frames as the camera. Without it a cut to the banker's corner changes the
+    // colour of the whole room in one frame, which reads as a fault rather than
+    // as a change of scene.
+    SceneLighting cutFromLight;
     int cutFrame;
 
     // The shot actually applied this frame, after the blend and the drift.

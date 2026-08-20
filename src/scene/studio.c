@@ -347,6 +347,7 @@ static float ramp(float value, float from, float to)
 // --- Placement ------------------------------------------------------------
 
 static void studio_place_cases(Studio *pStudio);
+static SceneLighting studio_light_for(StudioView view);
 static void studio_place_values(Studio *pStudio);
 static void studio_place_reveal(Studio *pStudio);
 
@@ -739,6 +740,7 @@ bool studio_init(Studio *pStudio)
     // first frame blends in from an all-zero shot inside the floor.
     pStudio->view = StudioView_Menu;
     pStudio->cutFrame = STUDIO_CUT_FRAMES;
+    pStudio->cutFromLight = studio_light_for(StudioView_Menu);
 
     pStudio->ready = true;
     return true;
@@ -776,13 +778,28 @@ static float drift(const Studio *pStudio, float amplitude, float phase)
     return amplitude * sinf(pStudio->orbit * DRIFT_PERIOD + phase);
 }
 
-// C6 MENU_ORBIT: a slow arc across the front of the set. It never swings round
+// --- The menu's framings ---------------------------------------------------
+//
+// The menu is one StudioView and four shots. One slow orbit is a screensaver
+// by the third time a player sees it, and it is also the only camera in the
+// game that has to hold interest with nothing happening on the set. Each shot
+// is held for about five and a half seconds and then cut to the next, through
+// the same twelve-frame blend a view change uses.
+//
+// Every framing has to respect what is placed for V(Menu), which is not the
+// whole set: the left-hand show model and the large cash stack were taken off
+// the menu for frame time and are still off it. So the shots favour the middle
+// and the stage-right side, where the host, the table and its dressing are.
+#define MENU_SHOT_FRAMES 330
+#define MENU_SHOT_COUNT 4
+
+// C6a: the original slow arc across the front of the set. It never swings round
 // the back, because the set has three walls and no fourth one.
 #define MENU_ORBIT_RADIUS 7.4f
 #define MENU_ORBIT_SWEEP_DEGREES 20.0f
 #define MENU_ORBIT_HEIGHT 2.5f
 
-static void shot_menu(const Studio *pStudio, StudioShot *out)
+static void shot_menu_orbit(const Studio *pStudio, StudioShot *out)
 {
     float angle = DEGREES(MENU_ORBIT_SWEEP_DEGREES) * sinf(pStudio->orbit);
 
@@ -795,6 +812,69 @@ static void shot_menu(const Studio *pStudio, StudioShot *out)
     out->target[1] = targetY;
     out->target[2] = targetZ;
     out->fov = 60.0f;
+}
+
+// C6b: low and close on the offer table, where the loose dressing is -- an open
+// case, two cash stacks and five joke prizes that are otherwise only ever seen
+// for a second at a time coming out of a case.
+static void shot_menu_table(const Studio *pStudio, StudioShot *out)
+{
+    // Above the table top and round to the far side of it, which is two
+    // separate lessons. At eye height 1.06 the camera was under the lip, so
+    // half the frame was the slab's front edge and the props were seen from
+    // below -- a shot of a table rather than of what is on it. And at x = 1.05
+    // it was standing on the host, who is at x = 1.15 on the menu: he arrived
+    // as a red smear down one side of the frame, half a metre from the lens.
+    out->eye[0] = 3.95f + drift(pStudio, 0.07f, 0.0f);
+    out->eye[1] = 1.46f + drift(pStudio, 0.03f, 1.3f);
+    out->eye[2] = 2.15f;
+    out->target[0] = 2.92f;
+    out->target[1] = 0.92f;
+    out->target[2] = -0.88f;
+    out->fov = 44.0f;
+}
+
+// C6c: high and pushed back, sliding along the wall of cases. The crowd sits
+// above the board and this is the only shot in the game that gives it the top
+// half of the frame.
+static void shot_menu_board(const Studio *pStudio, StudioShot *out)
+{
+    // In front of the host, not behind him. On the menu he stands at z = 1.35
+    // and the first version of this put the camera at 1.10 -- a quarter of a
+    // metre behind his back -- so the shot was a man's shoulder with a board
+    // somewhere behind it.
+    out->eye[0] = 0.30f + drift(pStudio, 0.45f, 0.0f);
+    out->eye[1] = 2.85f + drift(pStudio, 0.05f, 2.1f);
+    out->eye[2] = 3.60f;
+    out->target[0] = 0.55f;
+    out->target[1] = 1.70f;
+    out->target[2] = -3.00f;
+    out->fov = 52.0f;
+}
+
+// C6d: a three-quarter on the host, from his left, so he lands right of the
+// frame's centre with the 2D menu down the other side.
+static void shot_menu_host(const Studio *pStudio, StudioShot *out)
+{
+    out->eye[0] = -1.05f + drift(pStudio, 0.05f, 0.7f);
+    out->eye[1] = 1.62f + drift(pStudio, 0.03f, 1.9f);
+    out->eye[2] = 3.75f;
+    out->target[0] = 1.18f;
+    out->target[1] = 1.16f;
+    out->target[2] = 1.34f;
+    out->fov = 44.0f;
+}
+
+static void shot_menu(const Studio *pStudio, StudioShot *out)
+{
+    switch (pStudio->menuShot)
+    {
+    case 1:  shot_menu_table(pStudio, out); break;
+    case 2:  shot_menu_board(pStudio, out); break;
+    case 3:  shot_menu_host(pStudio, out); break;
+    case 0:
+    default: shot_menu_orbit(pStudio, out); break;
+    }
 }
 
 // C1 WIDE_GRID: the working camera, and the one the player spends the game
@@ -850,10 +930,16 @@ static void shot_offer_table(const Studio *pStudio, StudioShot *out)
 }
 
 // C4 BANKER_CUTAWAY: the one camera with a scripted move rather than a drift.
-// It creeps in on the silhouette over the length of the offer delay, which is
-// the whole tonal point of the shot -- and the reason it is worth the extra
-// geometry sitting behind the wall.
-#define BANKER_DOLLY_FRAMES 150.0f
+// It creeps in on the silhouette over the length of the shot, which is the
+// whole tonal point of it -- and the reason it is worth the extra geometry
+// sitting behind the wall.
+//
+// The shot is the second half of the banker beat rather than all of it: the
+// first forty-five frames are the telephone ringing on the contestant's table
+// (BANKER_RING_FRAMES in screen_playing.c). The creep has to complete in what
+// is left or it stops before it arrives, which reads as the camera losing
+// interest.
+#define BANKER_DOLLY_FRAMES 105.0f
 
 static void shot_banker(const Studio *pStudio, StudioShot *out)
 {
@@ -881,6 +967,112 @@ static void shot_player_case(const Studio *pStudio, StudioShot *out)
     out->fov = 44.0f;
 }
 
+// --- Lighting per camera ---------------------------------------------------
+//
+// docs/v2-presentation.md section 10 had this as open question 7: everything
+// was lit by one fixed key and a lot of ambient, set once in scene_frame_begin
+// and never touched. A game show set is the most theatrically lit room there
+// is, and a single front key renders it as a car park with furniture in it.
+//
+// Two lights now, and a mood per camera. The key is warm and from the front
+// left, which is where the lamps on the back wall are painted; the fill is
+// cool, comes from the other side, and exists so that the shadow half of a
+// character is a colour rather than a flat block of ambient. Ambient comes
+// down to make room for both -- the old value did most of the lighting by
+// itself, which is why nothing on the set had a lit side and a dark side.
+//
+// The banker's corner is the one that is not the studio at all: a cold, dim
+// office lit through a window from behind the man in it. Almost nothing there
+// is lit geometry -- the backdrop and the silhouette are both `shaded=False`
+// -- so what this actually changes is the wall around them and the desk. It is
+// written down anyway, because the cut into and out of that corner blends
+// through it and the room either side does change colour.
+static SceneLighting studio_light_for(StudioView view)
+{
+    switch (view)
+    {
+    case StudioView_CaseReveal:
+        // Tight on one case, and the case is the subject: a harder key across
+        // it so the lid has a lit face and a dark one while it swings.
+        return (SceneLighting){
+            .ambient = {84, 86, 110, 0xFF},
+            .key = {0xFF, 0xF6, 0xE2, 0xFF},
+            .keyDirection = {0.55f, -0.62f, -0.55f},
+            .fill = {70, 92, 150, 0xFF},
+            .fillDirection = {-0.75f, -0.15f, 0.45f},
+        };
+
+    case StudioView_PlayerCase:
+        return (SceneLighting){
+            .ambient = {90, 90, 112, 0xFF},
+            .key = {0xFF, 0xF4, 0xE0, 0xFF},
+            .keyDirection = {0.30f, -0.70f, -0.62f},
+            .fill = {66, 84, 138, 0xFF},
+            .fillDirection = {-0.72f, -0.20f, 0.42f},
+        };
+
+    case StudioView_Banker:
+        return (SceneLighting){
+            .ambient = {46, 50, 74, 0xFF},
+            .key = {150, 178, 220, 0xFF},
+            .keyDirection = {0.92f, -0.30f, 0.10f},
+            .fill = {44, 38, 48, 0xFF},
+            .fillDirection = {-0.50f, -0.30f, 0.60f},
+        };
+
+    case StudioView_Menu:
+        // The front of house, and the one shot with no game under it, so it
+        // can afford the most contrast.
+        return (SceneLighting){
+            .ambient = {88, 88, 112, 0xFF},
+            .key = {0xFF, 0xEE, 0xD6, 0xFF},
+            .keyDirection = {0.35f, -0.75f, -0.55f},
+            .fill = {62, 82, 142, 0xFF},
+            .fillDirection = {-0.65f, -0.25f, 0.50f},
+        };
+
+    case StudioView_WideGrid:
+    case StudioView_OfferTable:
+    case StudioView_Count:
+    default:
+        return (SceneLighting){
+            .ambient = {94, 94, 116, 0xFF},
+            .key = {0xFF, 0xF2, 0xDC, 0xFF},
+            .keyDirection = {0.40f, -0.80f, -0.45f},
+            .fill = {58, 76, 132, 0xFF},
+            .fillDirection = {-0.70f, -0.20f, 0.55f},
+        };
+    }
+}
+
+static uint8_t mix_channel(uint8_t from, uint8_t to, float t)
+{
+    return (uint8_t)((float)from + ((float)to - (float)from) * t);
+}
+
+static color_t mix_color(color_t from, color_t to, float t)
+{
+    return (color_t){mix_channel(from.r, to.r, t), mix_channel(from.g, to.g, t),
+                     mix_channel(from.b, to.b, t), 0xFF};
+}
+
+static SceneLighting mix_lighting(const SceneLighting *from, const SceneLighting *to,
+                                  float t)
+{
+    SceneLighting out;
+    out.ambient = mix_color(from->ambient, to->ambient, t);
+    out.key = mix_color(from->key, to->key, t);
+    out.fill = mix_color(from->fill, to->fill, t);
+    for (int i = 0; i < 3; ++i)
+    {
+        out.keyDirection[i] =
+            from->keyDirection[i] + (to->keyDirection[i] - from->keyDirection[i]) * t;
+        out.fillDirection[i] =
+            from->fillDirection[i] + (to->fillDirection[i] - from->fillDirection[i]) * t;
+    }
+    return out;
+}
+
 static void studio_shot_for(const Studio *pStudio, StudioView view, StudioShot *out)
 {
     switch (view)
@@ -896,20 +1088,48 @@ static void studio_shot_for(const Studio *pStudio, StudioView view, StudioShot *
     }
 }
 
+// Starts a blend from wherever the camera and the lighting are now. A cut that
+// interrupts a cut therefore snaps to the interrupted blend's current position,
+// which is close enough at twelve frames not to be visible and avoids keeping a
+// second shot around to interpolate from.
+//
+// Called before the thing that changes -- the view, or which of the menu's
+// framings is live -- because it reads the outgoing one.
+static void studio_begin_cut(Studio *pStudio)
+{
+    studio_shot_for(pStudio, pStudio->view, &pStudio->cutFrom);
+    pStudio->cutFromLight = studio_light_for(pStudio->view);
+    pStudio->cutFrame = 0;
+    pStudio->viewFrames = 0;
+}
+
 void studio_camera_set(Studio *pStudio, StudioView view)
 {
     if (!pStudio || view < 0 || view >= StudioView_Count) return;
     if (pStudio->view == view) return;
 
-    // The blend starts from where the outgoing camera is now. A cut that
-    // interrupts a cut therefore snaps to the interrupted blend's current
-    // position, which is close enough at twelve frames not to be visible and
-    // avoids keeping a second shot around to interpolate from.
-    studio_shot_for(pStudio, pStudio->view, &pStudio->cutFrom);
-
+    studio_begin_cut(pStudio);
     pStudio->view = view;
-    pStudio->cutFrame = 0;
-    pStudio->viewFrames = 0;
+}
+
+// The menu's framings, on a timer. Only while the menu camera is the live one;
+// every other view is one shot and is cut to by a screen.
+static void studio_menu_shot_update(Studio *pStudio)
+{
+    if (pStudio->view != StudioView_Menu)
+    {
+        pStudio->menuShotFrames = 0;
+        return;
+    }
+    if (++pStudio->menuShotFrames < MENU_SHOT_FRAMES) return;
+
+    pStudio->menuShotFrames = 0;
+    studio_begin_cut(pStudio);
+    pStudio->menuShot = (pStudio->menuShot + 1) % MENU_SHOT_COUNT;
+    // Framing a shot means knowing which one a frame is, and the menu is the
+    // one camera whose shot the perf line cannot name -- it reports the view,
+    // and all four of these are the same view.
+    debugf("studio: menu shot %d\n", pStudio->menuShot);
 }
 
 void studio_dressing_default(StudioDressing *out)
@@ -996,6 +1216,21 @@ static void studio_apply_camera(Studio *pStudio)
     }
 
     pStudio->appliedShot = shot;
+
+    // The lighting rides the same blend. A cut into the banker's corner
+    // otherwise changes the colour of the whole room in one frame, which reads
+    // as a fault rather than as a change of scene.
+    const SceneLighting liveLight = studio_light_for(pStudio->view);
+    if (pStudio->cutFrame < STUDIO_CUT_FRAMES)
+    {
+        const float t = ease((float)pStudio->cutFrame / (float)STUDIO_CUT_FRAMES);
+        const SceneLighting blended = mix_lighting(&pStudio->cutFromLight, &liveLight, t);
+        scene_set_lighting(&blended);
+    }
+    else
+    {
+        scene_set_lighting(&liveLight);
+    }
 
     fm_vec3_t eye = {{M(shot.eye[0]), M(shot.eye[1]), M(shot.eye[2])}};
     fm_vec3_t target = {{M(shot.target[0]), M(shot.target[1]), M(shot.target[2])}};
@@ -1093,6 +1328,7 @@ void studio_update(Studio *pStudio)
 
     if (pStudio->cutFrame < STUDIO_CUT_FRAMES) ++pStudio->cutFrame;
     ++pStudio->viewFrames;
+    studio_menu_shot_update(pStudio);
 
     if (perf_part_enabled(PerfPart_Anim))
     {
