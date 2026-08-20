@@ -270,6 +270,31 @@ every frame, since blits are free by the same table. The strings change rarely
 -- a round number, a case number, a caption on a view change -- so the font path
 would run a few times a minute instead of six times a frame.
 
+**That was tried, and it ran into the hardware.** The cache itself worked: a
+nested `rdpq_attach` onto an offscreen surface, `rdpq_text_print` into it, and
+`rdpq_tex_blit` back, produced correctly rendered and correctly positioned text.
+What it could not do is make the *background* of that surface transparent.
+
+In a 16-bit colour surface the sixteenth bit is **coverage**, and the RDP writes
+coverage there — not the alpha the colour combiner computed. So an offscreen
+RGBA16 target comes back with every rasterised pixel opaque, and every string
+arrives inside a filled rectangle of its own cleared background. Alpha compare
+does not save it (the alpha it compares is not the alpha in the buffer) and
+neither does a blender. Clearing the surface to magenta and watching magenta
+boxes appear on screen is what settled it.
+
+So a text cache on this machine needs a format whose alpha survives being
+rendered into, which RGBA16 is not — or it needs to cache text *with* the panel
+it is read against, and blit that opaquely, which works for the caption bar and
+the prize board and not for the heading or the corner status lines. Whoever
+picks this up next should start there rather than from the cutout.
+
+One thing found on the way is worth keeping regardless: **`rdpq_detach` restores
+the colour and Z images and does not restore the scissor.** After a nested
+attach, everything drawn afterwards is clipped to the offscreen surface's
+rectangle, and it presents as the entire HUD collapsing into a white box in the
+middle of the screen.
+
 ### The sweep now has a ceiling
 
 The wide grid sits at 19 966 µs against a 20 031 µs PAL frame, which means the
