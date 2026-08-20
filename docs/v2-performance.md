@@ -346,6 +346,58 @@ neither fill nor the tile window — twenty-six ladder entries, twenty-six
 numbers and twenty-six cases all cost about the same 1.7 ms, which is the
 signature of a per-copy cost. That is the open thread.
 
+### The clear is not redundant, and banding it is not free either
+
+The obvious next saving is to stop clearing the colour buffer, since the shell
+covers the screen. It does not. The frame was cleared to magenta and every
+camera walked with the menu's C-right inspection, with the camera drift frozen
+so the captures matched frame for frame:
+
+| camera | rows the room does not reach, of 240 |
+|---|---|
+| 1 wide grid | 0–24 |
+| 2 case reveal | none |
+| 3 offer table | none |
+| 4 banker | none |
+| 5 player case | none |
+| 0 menu orbit | 0–100 |
+
+Four of the six cameras are inside a room that fills the frame; the wide grid
+sees a sliver of sky above the back wall; the menu orbit swings out of the room
+and sees a great deal of it. So a band would have to be about 132 rows anyway —
+not for the sky, but because the HUD is drawn *before* the set and the outlined
+display face **blends**, so a glyph below the band would composite against
+whatever was in the buffer three frames ago. (The two Pixel Operator faces
+cannot ghost: rdpq draws a monochrome font as a hard alpha-compare cutout with
+no blender at all.) The deepest display text in the game is the game-over line
+at y = 116.
+
+Two attempts, both instructive and neither landed.
+
+**Deriving the band from the geometry measured as worth zero.** Projecting the
+four top corners of the walls and taking the lowest looks right and is not:
+from every camera that looks into the set, the side walls run *past* the eye,
+so their front corners are behind it and project to nothing. The function bailed
+to a full clear every frame, and the sweep row said so — `no clear band`, −22
+and −12 µs across two passes, which is the honest reading of a change that does
+nothing.
+
+**The hand-rolled version crashed the RDP.** Replacing `t3d_screen_clear_color`
+with `rdpq_set_mode_fill` plus a shorter `rdpq_fill_rectangle`, inside
+`scene_frame_begin`, ran for a few minutes on the console and then stopped with
+`DP_CURRENT` past `DP_END` — the RDP had run off the end of its command buffer
+— in the `rsp_tiny3d` overlay. That is not proof of cause, but it is a
+hand-written fill-mode rectangle in exactly the place `AGENTS.md` warns that
+rdpq cannot see t3d's RDP state and will not insert the syncs it normally
+would, and `t3d_screen_clear_color` goes through `rdpq_clear`, which brackets
+itself in `rdpq_mode_push`/`pop` and lets the autosync engine run. It was
+reverted rather than debugged: the whole prize is about 700 µs and the frame
+already holds its refresh rate everywhere.
+
+Whoever picks this up should start from the table above, keep the clear inside
+`rdpq_clear` rather than open-coding it, and read section 9's note on the two
+hardware crashes first.
+
 ### The clear is not redundant
 
 The obvious next saving is to stop clearing the colour buffer, since the shell
@@ -593,6 +645,33 @@ that came back as noise. These are the numbers in this document.
   clearing to magenta and counting magenta pixels per camera; the arithmetic is
   the emulator's but the geometry is not something a console would disagree
   about.
+
+### Two hardware crashes, neither explained
+
+Both were seen once each, on the console, during long unattended autoplay
+sessions. Neither has reproduced. They are recorded here because an
+intermittent RCP wedge that nobody wrote down is an afternoon somebody else
+will spend.
+
+**RSP wedge in the mixer.** `rspq_next_buffer` wait loop timed out after
+200 ms; RSP halted and broke; `DP_STATUS` healthy and ready; current overlay
+`rsp_mixer`. In a `SWEEP=1` build, after both passes had finished, during
+ordinary autoplay. Not reproduced in nine minutes of play at the same commit,
+ten minutes of the same sweep build, five minutes under `ares`, or seven
+minutes since. Two candidates were checked and cleared: `acct_get_ticks` is a
+plain read of a static array, and `mid64player_close` removes its mixer event
+before freeing.
+
+**RDP runaway in the 3D pass.** `DP_CURRENT` past `DP_END` — the RDP had run
+off the end of its command buffer — with `DP_STATUS` 0x760 and the overlay
+`rsp_tiny3d`. This one was in a build carrying the hand-rolled banded clear
+described in section 6a, and it went away with it. Not a diagnosis; the change
+was reverted rather than debugged.
+
+The thing to do next time either appears is to build with libdragon's own RDP
+validator (`rdpq_debug_start()`), which the crash handler asks for by name. It
+is far too slow to leave on, so it wants a build flag rather than a runtime
+switch.
 
 ### Not looked at by anybody, anywhere, from the second pass
 

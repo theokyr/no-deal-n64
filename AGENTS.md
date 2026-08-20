@@ -576,6 +576,19 @@ do not assume they are intentional either.
   show model at the value boards, and PAL60 combined with either widescreen
   mode. `docs/v2-performance.md` section 9 is the full ledger of what is backed
   by hardware, what by an emulator, and what by nothing.
+- **Two intermittent RCP crashes have been seen on hardware and neither is
+  explained.** An RSP wedge in the mixer overlay (`rspq_next_buffer` timed out,
+  RDP idle) and an RDP runaway in the 3D pass (`DP_CURRENT` past `DP_END`).
+  Each appeared once in a long unattended session and neither has reproduced.
+  `docs/v2-performance.md` section 9 has the register dumps and what was ruled
+  out. If you see either, build with `rdpq_debug_start()` — the crash handler
+  asks for it by name — and do not assume your change caused it without one.
+- **Do not open-code the screen clear.** `t3d_screen_clear_color` goes through
+  `rdpq_clear`, which brackets itself in `rdpq_mode_push`/`pop` so the autosync
+  engine can do its job. Replacing it with a bare `rdpq_set_mode_fill` plus
+  `rdpq_fill_rectangle` -- to clear fewer rows -- preceded the RDP runaway
+  above. The saving was about 700 us and the frame already holds its refresh
+  rate; it was not worth finding out.
 - **The 288-wide raster knowingly clips the HUD.** `video_set_raster_narrow()`
   exists to be measured and is reachable only from the sweep. Every 2D
   coordinate in this game was written against a 320-wide raster and the attach
