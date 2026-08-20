@@ -67,11 +67,13 @@ void view_starting_box_selection_draw(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
 
-    rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00PICK YOUR CASE");
+    const bool pending = pScreenState->pendingBoxIndex >= 0;
+    screen_playing_headline("PICK YOUR CASE", pending ? 1 : 0);
 
-    if (pScreenState->pendingBoxIndex >= 0)
+    if (pending)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 74, "^01Keeping case %d",
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT, HEADLINE_LINE_BASE,
+                         "^01Keeping case %d",
                          pScreenState->game.boxes[pScreenState->pendingBoxIndex].number);
     }
 

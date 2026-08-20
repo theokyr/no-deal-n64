@@ -7,18 +7,25 @@
 #include "../../../rendering.h"
 #include "../../../ui/grid.h"
 #include "../../../ui/money.h"
+#include "../../../ui/panel.h"
+#include "../../../ui/prompt.h"
 
 void view_playing_draw(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
 
-    if (perf_part_enabled(PerfPart_Heading))
-    {
-        rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00OPEN A CASE");
-    }
+    screen_playing_headline("OPEN A CASE", 0);
 
     view_boxes_draw_cursor(pScreenState);
 }
+
+// The corner readouts sit against the top of the frame, where four of the six
+// cameras have a lit wall. A word that has to be read gets something to be read
+// against, the same way the lower third does -- these two panels are the whole
+// of it, and they are sized to the words rather than run across the frame.
+#define STATUS_BASELINE 14
+#define STATUS_PANEL_TOP 3
+#define STATUS_PANEL_BOTTOM 17
 
 void view_playing_draw_status(ScreenPlayingState *pScreenState)
 {
@@ -29,7 +36,10 @@ void view_playing_draw_status(ScreenPlayingState *pScreenState)
 
     if (pScreenState->view == View_OpeningBoxes)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 10, 14, "^02ROUND %d", game->round);
+        ui_panel(SCREEN_SAFE_LEFT - 6, STATUS_PANEL_TOP,
+                 SCREEN_SAFE_LEFT + 48, STATUS_PANEL_BOTTOM);
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, SCREEN_SAFE_LEFT, STATUS_BASELINE,
+                         "^02ROUND %d", game->round);
     }
 
     // The number of the case the player kept, in the corner for the whole
@@ -38,8 +48,14 @@ void view_playing_draw_status(ScreenPlayingState *pScreenState)
     const NoDealBox *playerBox = nodeal_player_box(game);
     if (playerBox)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 234, 14, "^01YOUR CASE %d",
-                         playerBox->number);
+        // Right-aligned against the safe area rather than at a fixed x: the
+        // help text on the settings screen came back off the end of a real CRT
+        // for exactly this reason, and this line is two characters longer.
+        const int right = SCREEN_SAFE_RIGHT;
+        const int left = right - 66;
+        ui_panel(left - 6, STATUS_PANEL_TOP, right + 4, STATUS_PANEL_BOTTOM);
+        rdpq_text_printf(NULL, FONT_SIZE_SMALL, left, STATUS_BASELINE,
+                         "^01YOUR CASE %d", playerBox->number);
     }
 }
 
@@ -91,20 +107,6 @@ static int board_row_height(void)
     return pitch;
 }
 
-// A flat panel behind text, so that words are read against a known colour
-// rather than against whatever the camera happens to be pointing at. The set
-// is dark, but it is not evenly dark, and a caption over a lit floor is
-// unreadable in exactly the places it matters.
-static void ui_slab(int x0, int y0, int x1, int y1)
-{
-    if (!perf_part_enabled(PerfPart_Slabs)) return;
-
-    // scene_slab rather than a fill rectangle here, because how a panel has to
-    // be drawn depends on whether the 2D pass is running before or after the
-    // set. See scene_slab.
-    scene_slab(x0, y0, x1, y1, RGBA32(10, 12, 28, 0xFF));
-}
-
 void view_playing_draw_board(ScreenPlayingState *pScreenState)
 {
     if (!pScreenState) return;
@@ -113,9 +115,9 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
 
     const int rowHeight = board_row_height();
 
-    ui_slab(BOARD_MARGIN - 4, BOARD_TOP - 20,
-            SCREEN_WIDTH - BOARD_MARGIN + 4,
-            BOARD_TOP + BOARD_ROWS * rowHeight + 6);
+    ui_panel_accent(BOARD_MARGIN - 4, BOARD_TOP - 20,
+                    SCREEN_WIDTH - BOARD_MARGIN + 4,
+                    BOARD_TOP + BOARD_ROWS * rowHeight + 6);
     rdpq_text_printf(NULL, FONT_SIZE_H2, BOARD_MARGIN, BOARD_TOP - 4, "^00IN PLAY");
 
     // The ladder, split down the middle: cheap on the left, big on the right,
@@ -153,9 +155,11 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
                      BOARD_TOP + 12 + 11 * rowHeight,
                      junk ? "^00JUNK x%d" : "^02JUNK x%d", junk);
 
-    rdpq_text_printf(NULL, FONT_SIZE_SMALL, BOARD_MARGIN,
-                     BOARD_TOP + 12 + 12 * rowHeight,
-                     "^02R PIN   Z HOLD");
+    static const UiPrompt boardPrompts[] = {
+        {UiButton_R, "PIN"},
+        {UiButton_Z, "HOLD"},
+    };
+    ui_prompt_row(BOARD_MARGIN, BOARD_TOP + 12 + 12 * rowHeight, boardPrompts, 2);
 }
 
 // --- The caption bar -------------------------------------------------------
@@ -170,7 +174,7 @@ void view_playing_draw_board(ScreenPlayingState *pScreenState)
 // lines down from wherever the top happens to be.
 #define CAPTION_HEIGHT 44
 #define CAPTION_LINE_UP 30
-#define CAPTION_PROMPT_UP 18
+#define CAPTION_PROMPT_UP 16
 
 void view_playing_draw_caption(ScreenPlayingState *pScreenState)
 {
@@ -178,8 +182,13 @@ void view_playing_draw_caption(ScreenPlayingState *pScreenState)
 
     const NoDealGame *game = &pScreenState->game;
     const char *line = "";
-    const char *prompt = "";
     int count = 0;
+
+    // The controls for this beat. Written as glyph-and-word pairs rather than
+    // as a string, because a player finds the blue button on the pad by its
+    // colour before they have read anything -- see src/ui/prompt.h.
+    UiPrompt prompts[UI_PROMPT_MAX];
+    int promptCount = 0;
 
     switch (pScreenState->view)
     {
@@ -187,76 +196,86 @@ void view_playing_draw_caption(ScreenPlayingState *pScreenState)
         if (pScreenState->pendingBoxIndex >= 0)
         {
             line = "That one? Lock it in.";
-            prompt = "START  KEEP IT     A  CHANGE";
+            prompts[promptCount++] = (UiPrompt){UiButton_Start, "KEEP IT"};
+            prompts[promptCount++] = (UiPrompt){UiButton_Dpad, "CHANGE"};
         }
         else
         {
             line = "Pick a case to keep.";
-            prompt = "A  CHOOSE";
+            prompts[promptCount++] = (UiPrompt){UiButton_Dpad, "MOVE"};
+            prompts[promptCount++] = (UiPrompt){UiButton_A, "CHOOSE"};
         }
         break;
 
     case View_OpeningBoxes:
         count = nodeal_boxes_left_this_round(game);
         line = (count == 1) ? "One more to open." : NULL;
-        prompt = "A  OPEN     Z  BOARD     R  PIN";
+        prompts[promptCount++] = (UiPrompt){UiButton_A, "OPEN"};
+        prompts[promptCount++] = (UiPrompt){UiButton_Z, "BOARD"};
+        prompts[promptCount++] = (UiPrompt){UiButton_R, "PIN"};
         break;
 
     case View_BoxReveal:
         line = "";
-        prompt = "A  NEXT";
+        prompts[promptCount++] = (UiPrompt){UiButton_A, "NEXT"};
         break;
 
     case View_BankerOffer:
         if (pScreenState->bankerOfferDelay > 0)
         {
-            line = "The banker is on the phone.";
-            prompt = "A  SKIP";
+            // Two beats, and the caption says which one this is: the phone
+            // ringing on the table, then the man deciding. See
+            // screen_playing_camera.
+            line = screen_playing_banker_ringing(pScreenState)
+                       ? "That will be the banker."
+                       : "He is working out a number.";
+            prompts[promptCount++] = (UiPrompt){UiButton_A, "SKIP"};
         }
         else if (pScreenState->noDealConfirmNeeded)
         {
             line = "No deal? Say it again.";
-            prompt = "B  NO DEAL     A  BACK";
+            prompts[promptCount++] = (UiPrompt){UiButton_B, "NO DEAL"};
+            prompts[promptCount++] = (UiPrompt){UiButton_A, "BACK"};
         }
         else
         {
             line = "Deal, or no deal?";
-            prompt = "START  DEAL     B  NO DEAL     Z  BOARD";
+            prompts[promptCount++] = (UiPrompt){UiButton_Start, "DEAL"};
+            prompts[promptCount++] = (UiPrompt){UiButton_B, "NO DEAL"};
+            prompts[promptCount++] = (UiPrompt){UiButton_Z, "BOARD"};
         }
         break;
 
     case View_FinalBoxReveal:
         line = "Let us see what you had.";
-        prompt = "A  NEXT";
+        prompts[promptCount++] = (UiPrompt){UiButton_A, "NEXT"};
         break;
 
     case View_GameOver:
         line = (game->outcome == NoDealOutcome_DealAccepted) ? "The banker wins this one."
                                                              : "That is your game.";
-        prompt = "START  MENU";
+        prompts[promptCount++] = (UiPrompt){UiButton_Start, "MENU"};
         break;
     }
 
-    ui_slab(0, screen_bottom_y(CAPTION_HEIGHT), SCREEN_WIDTH - 1,
-            screen_bottom_y(1));
+    ui_panel_accent(0, screen_bottom_y(CAPTION_HEIGHT), SCREEN_WIDTH - 1,
+                    screen_bottom_y(1));
 
     if (!perf_part_enabled(PerfPart_Caption)) return;
 
     // The one line that is not a constant string: how many are left this round.
     if (line == NULL)
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, screen_bottom_y(CAPTION_LINE_UP),
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                         screen_bottom_y(CAPTION_LINE_UP),
                          "^00%d more to open.", count);
     }
     else if (line[0])
     {
-        rdpq_text_printf(NULL, FONT_SIZE_BODY, 10, screen_bottom_y(CAPTION_LINE_UP),
-                         "^00%s", line);
+        rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                         screen_bottom_y(CAPTION_LINE_UP), "^00%s", line);
     }
 
-    if (prompt[0])
-    {
-        rdpq_text_printf(NULL, FONT_SIZE_SMALL, 10, screen_bottom_y(CAPTION_PROMPT_UP),
-                         "^02%s", prompt);
-    }
+    ui_prompt_row(SCREEN_SAFE_LEFT, screen_bottom_y(CAPTION_PROMPT_UP),
+                  prompts, promptCount);
 }

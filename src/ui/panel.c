@@ -1,0 +1,26 @@
+#include "panel.h"
+
+#include <libdragon.h>
+
+#include "../perf.h"
+#include "../scene/scene.h"
+
+// Near-black with a blue cast, so a panel sits inside the studio's palette
+// rather than on top of it.
+#define PANEL_COLOR RGBA32(10, 12, 28, 0xFF)
+// The show's own gold, and the only saturated colour in the 2D layer.
+#define PANEL_ACCENT_COLOR RGBA32(226, 180, 62, 0xFF)
+#define PANEL_ACCENT_HEIGHT 2
+
+void ui_panel(int x0, int y0, int x1, int y1)
+{
+    if (!perf_part_enabled(PerfPart_Slabs)) return;
+    scene_slab(x0, y0, x1, y1, PANEL_COLOR);
+}
+
+void ui_panel_accent(int x0, int y0, int x1, int y1)
+{
+    if (!perf_part_enabled(PerfPart_Slabs)) return;
+    scene_slab(x0, y0, x1, y1, PANEL_COLOR);
+    scene_slab(x0, y0, x1, y0 + PANEL_ACCENT_HEIGHT - 1, PANEL_ACCENT_COLOR);
+}

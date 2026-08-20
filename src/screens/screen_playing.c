@@ -6,15 +6,31 @@
 #include "../rendering.h"
 #include "../game.h"
 #include "../audio/sound.h"
+#include "../perf.h"
 #include "../ui/money.h"
+#include "../ui/panel.h"
 #include "../fonts.h"
 #include "views/playing/view_starting_box_selection.h"
 #include "views/playing/view_playing.h"
 
 // Phase timings, in frames (the game runs at the display refresh rate).
-#define BANKER_OFFER_DELAY_FRAMES 150 // the banker cutaway plays over this
+#define BANKER_OFFER_DELAY_FRAMES 150 // the whole banker beat plays over this
 #define BOX_REVEAL_DELAY_FRAMES 90    // holding on an opened case
 #define FINAL_REVEAL_DELAY_FRAMES 120 // the player's own case, held longer
+
+// The first part of the banker beat, on the table rather than in his office.
+//
+// The phone rang for the whole of this beat while the camera was in the
+// banker's office, so the one cue in the game that is a *level* -- a telephone
+// ringing -- and the handset animation authored for it both happened off
+// screen. The cut also landed before the player had seen what caused it.
+//
+// So the beat is two shots off one counter: the phone ringing on the table,
+// then the cutaway, which is the man who answered it. One counter because
+// every timed beat in this game is skippable and a skip has to be able to
+// leave the whole thing behind without a second piece of state to unwind --
+// and because src/autoplay.c waits this counter out.
+#define BANKER_RING_FRAMES 45
 
 // How long a button stays visibly held down. Input is polled after drawing, so
 // a press that only lasted while the button was down would never be drawn at
@@ -22,6 +38,13 @@
 #define BUTTON_PRESS_FRAMES 18
 
 static void screen_playing_change_view(ScreenPlayingState *pScreenState, PlayingView newView);
+
+bool screen_playing_banker_ringing(const ScreenPlayingState *pScreenState)
+{
+    if (!pScreenState || pScreenState->view != View_BankerOffer) return false;
+    return pScreenState->bankerOfferDelay >
+           (BANKER_OFFER_DELAY_FRAMES - BANKER_RING_FRAMES);
+}
 
 // Advances the presentation to wherever the rules have got to. Called after any
 // action that can end a round, so there is exactly one place that maps a game
@@ -374,8 +397,10 @@ static void screen_playing_dress(ScreenPlayingState *pScreenState, Studio *studi
     }
 
     dressing.pressedButton = pScreenState->pressedButton;
-    dressing.phoneRinging = (pScreenState->view == View_BankerOffer) &&
-                            (pScreenState->bankerOfferDelay > 0);
+    // Only for the first shot of the beat. By the time the camera is in the
+    // banker's office he has picked the handset up, and a phone still ringing
+    // behind him would say he had not.
+    dressing.phoneRinging = screen_playing_banker_ringing(pScreenState);
 
     // The one cue in the game that is a level rather than an event, and it is
     // driven from the same flag the set uses to animate the handset -- so the
@@ -411,8 +436,13 @@ static StudioView screen_playing_camera(const ScreenPlayingState *pScreenState)
     case View_BoxReveal:
         return StudioView_CaseReveal;
     case View_BankerOffer:
-        return (pScreenState->bankerOfferDelay > 0) ? StudioView_Banker
-                                                    : StudioView_OfferTable;
+        // Three shots off one counter: the phone ringing on the table, the
+        // cutaway to the man who answered it, and the table again once the
+        // number is on the screen. The first and the last are the same camera,
+        // so the beat opens and closes in the same place.
+        if (pScreenState->bankerOfferDelay <= 0) return StudioView_OfferTable;
+        return screen_playing_banker_ringing(pScreenState) ? StudioView_OfferTable
+                                                           : StudioView_Banker;
     case View_FinalBoxReveal:
     case View_GameOver:
         return StudioView_PlayerCase;
@@ -432,12 +462,25 @@ void screen_playing_update(ScreenPlayingState *pScreenState)
         if (pScreenState->boxRevealDelay > 0) pScreenState->boxRevealDelay--;
         break;
     case View_BankerOffer:
-        if (pScreenState->bankerOfferDelay > 0 && --pScreenState->bankerOfferDelay == 0)
+        if (pScreenState->bankerOfferDelay > 0)
         {
-            // The cutaway is over and the number is on the table. The camera
-            // swings back at the same moment, so the sting is the cut.
-            sound_sting(SoundSting_OfferLands);
-            sound_music(SoundMusic_Offer);
+            --pScreenState->bankerOfferDelay;
+            if (pScreenState->bankerOfferDelay ==
+                BANKER_OFFER_DELAY_FRAMES - BANKER_RING_FRAMES)
+            {
+                // The handset coming off the cradle, which is what the cut to
+                // his office is answering. The ring loop stops on the same
+                // frame, because it is driven by the same test.
+                sound_play_at(SoundFx_Latch, 0.72f, 0.8f);
+            }
+            else if (pScreenState->bankerOfferDelay == 0)
+            {
+                // The cutaway is over and the number is on the table. The
+                // camera swings back at the same moment, so the sting is the
+                // cut.
+                sound_sting(SoundSting_OfferLands);
+                sound_music(SoundMusic_Offer);
+            }
         }
         break;
     case View_FinalBoxReveal:
@@ -471,6 +514,21 @@ void screen_playing_draw_3d(ScreenPlayingState *pScreenState)
     if (studio) studio_draw(studio);
 }
 
+// The headline block. The geometry lives in screen_playing.h, because the two
+// views draw their own titles into the same rectangle.
+void screen_playing_headline(const char *title, int lines)
+{
+    static const int bottomFor[3] = {HEADLINE_TITLE_BASE + 8, HEADLINE_LINE_BASE + 8,
+                                     HEADLINE_LINE2_BASE + 10};
+    if (lines < 0) lines = 0;
+    if (lines > 2) lines = 2;
+
+    ui_panel(HEADLINE_LEFT, HEADLINE_TOP, HEADLINE_RIGHT, bottomFor[lines]);
+    if (!perf_part_enabled(PerfPart_Heading)) return;
+    rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT, HEADLINE_TITLE_BASE,
+                     "^00%s", title);
+}
+
 void screen_playing_draw(ScreenPlayingState *pScreenState)
 {
     if (pScreenState == NULL)
@@ -494,17 +552,21 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         {
             const NoDealBox *revealed = &game->boxes[pScreenState->revealedBoxIndex];
 
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00CASE %d", revealed->number);
+            screen_playing_headline("CASE", 1);
+            rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT + 76,
+                             HEADLINE_TITLE_BASE, "^01%d", revealed->number);
 
             char prize[32];
             if (revealed->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 70, "^00%s", revealed->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                                 HEADLINE_LINE_BASE, "^00%s", revealed->trashName);
             }
             else
             {
                 money_format(prize, sizeof(prize), revealed->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 70, "^03%s", prize);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                                 HEADLINE_LINE_BASE, "^03%s", prize);
             }
         }
         break;
@@ -513,30 +575,37 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         {
             char offer[24];
             money_format(offer, sizeof(offer), (int)game->bankerOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00THE OFFER");
-            rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 84, "^03%s", offer);
+            screen_playing_headline("THE OFFER", 2);
+            rdpq_text_printf(NULL, FONT_SIZE_H1, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE2_BASE, "^03%s", offer);
+        }
+        else if (screen_playing_banker_ringing(pScreenState))
+        {
+            screen_playing_headline("THE PHONE", 0);
         }
         else
         {
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00THE BANKER");
+            screen_playing_headline("THE BANKER", 0);
         }
         break;
     case View_FinalBoxReveal:
     {
         const NoDealBox *playerBox = nodeal_player_box(game);
-        rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 50, "^00YOUR CASE");
+        screen_playing_headline("YOUR CASE", 1);
 
         if (playerBox)
         {
             if (playerBox->trashName)
             {
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 74, "^02%s", playerBox->trashName);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                                 HEADLINE_LINE_BASE, "^02%s", playerBox->trashName);
             }
             else
             {
                 char prize[32];
                 money_format(prize, sizeof(prize), playerBox->prizeValue);
-                rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 74, "^03%s", prize);
+                rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                                 HEADLINE_LINE_BASE, "^03%s", prize);
             }
         }
         break;
@@ -549,24 +618,30 @@ void screen_playing_draw(ScreenPlayingState *pScreenState)
         // Anton is a 28px display face, so a heading and the line under it need
         // more than eighteen pixels between them -- at the first attempt the
         // caption and the figure sat on top of each other.
-        rdpq_text_printf(NULL, FONT_SIZE_H1, 20, 52, "^00GAME OVER");
+        screen_playing_headline("GAME OVER", 2);
 
         if (game->outcome == NoDealOutcome_DealAccepted)
         {
             money_format(value, sizeof(value), (int)game->acceptedOffer);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 84, "^00You took the deal");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 116, "^03%s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE_BASE, "^00You took the deal");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE2_BASE, "^03%s", value);
         }
         else if (playerBox && playerBox->trashName)
         {
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 84, "^00Your case held");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 116, "^00%s", playerBox->trashName);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE_BASE, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE2_BASE, "^00%s", playerBox->trashName);
         }
         else if (playerBox)
         {
             money_format(value, sizeof(value), playerBox->prizeValue);
-            rdpq_text_printf(NULL, FONT_SIZE_BODY, 20, 84, "^00Your case held");
-            rdpq_text_printf(NULL, FONT_SIZE_H2, 20, 116, "^03%s", value);
+            rdpq_text_printf(NULL, FONT_SIZE_BODY, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE_BASE, "^00Your case held");
+            rdpq_text_printf(NULL, FONT_SIZE_H2, SCREEN_SAFE_LEFT,
+                             HEADLINE_LINE2_BASE, "^03%s", value);
         }
         break;
     }

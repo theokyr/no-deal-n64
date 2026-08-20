@@ -85,6 +85,34 @@ GridLayout screen_playing_grid(void);
 // the player's own. Indexed by slot, which is also the box index.
 void screen_playing_selectable(const ScreenPlayingState *pScreenState, bool *out);
 
+// The headline block: a panel at the top left of the frame, a heading in the
+// display face, and room for up to two lines under it.
+//
+// The panel is the point of it. The reveal camera is close enough that the
+// left value board fills the first sixty pixels of the frame, and the case
+// number and its prize were drawn straight over that column of amounts -- two
+// sets of digits in the same place, neither of them readable. The rectangle is
+// a fixed one rather than one measured from the words, because the 2D pass
+// claims depth and therefore has to draw the panel *before* the text it sits
+// behind: its size cannot depend on what has not been laid out yet.
+//
+// The geometry is here rather than in the .c because the two playing views
+// draw their own titles and lines into the same rectangle.
+#define HEADLINE_LEFT (SCREEN_SAFE_LEFT - 8)
+#define HEADLINE_RIGHT 214
+#define HEADLINE_TOP 32
+#define HEADLINE_TITLE_BASE 58
+#define HEADLINE_LINE_BASE 82
+#define HEADLINE_LINE2_BASE 112
+
+void screen_playing_headline(const char *title, int lines);
+
+// Whether the banker beat is still on its first shot -- the phone ringing on
+// the table, before the cut to his office. The camera, the set dressing and
+// the caption all key off this one test, so the three cannot disagree about
+// which half of the beat is playing.
+bool screen_playing_banker_ringing(const ScreenPlayingState *pScreenState);
+
 // Draws the full prize board over everything else. Nothing else on screen has
 // room to list twenty-six amounts legibly, and the value boards on the set are
 // four texels tall.
