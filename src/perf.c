@@ -308,8 +308,7 @@ void perf_parts_all(bool on)
 #define SWEEP_STEP_SOUND (PerfPart_Count + 10)     // the only step with any sound in it
 #define SWEEP_STEP_2D_BLOCK (PerfPart_Count + 11)  // one rectangle, out of an rspq block
 #define SWEEP_STEP_2D_SYNCS (PerfPart_Count + 12)  // one rectangle, behind a full drain
-#define SWEEP_STEP_NARROW (PerfPart_Count + 13)    // 288 wide, stretched back out by the VI
-#define SWEEP_STEP_COUNT (PerfPart_Count + 14)
+#define SWEEP_STEP_COUNT (PerfPart_Count + 13)
 
 // One step is not a part being taken away but an order being put back, so it
 // reads the other way round from every other row: a negative delta there is a
@@ -340,7 +339,6 @@ static void sweep_apply(void)
 {
     perf_parts_all(true);
     video_set_aspect(VideoAspect_4x3);
-    video_set_raster_narrow(false);
     scene_set_antialias(false);
     perf.hudProbe = PerfProbe_Glyph;
     perf.fontWarmup = false;
@@ -425,11 +423,6 @@ static void sweep_apply(void)
         perf.hudProbe = PerfProbe_Syncs;
         snprintf(sweep.label, sizeof(sweep.label), "2d: rect + syncs");
     }
-    else if (sweep.step == SWEEP_STEP_NARROW)
-    {
-        video_set_raster_narrow(true);
-        snprintf(sweep.label, sizeof(sweep.label), "raster 288");
-    }
     else if (sweep.step == SWEEP_STEP_AA_ON)
     {
         // The only step that turns something *on*: antialiasing is off by
@@ -472,7 +465,6 @@ void perf_sweep_stop(void)
     sweep.running = false;
     perf_parts_all(true);
     video_set_aspect(VideoAspect_4x3);
-    video_set_raster_narrow(false);
     scene_set_antialias(false);
     perf.hudProbe = PerfProbe_Glyph;
     perf.fontWarmup = false;
