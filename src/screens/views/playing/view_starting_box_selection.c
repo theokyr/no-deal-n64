@@ -6,6 +6,7 @@
 #include "../../../rendering.h"
 #include "../../../scene/scene.h"
 #include "../../../ui/grid.h"
+#include "../../../ui/panel.h"
 
 // Draws the cursor over whichever case is selected, by projecting that case's
 // position through the live camera. There is no screen-space grid any more:
@@ -29,9 +30,28 @@ void view_boxes_draw_cursor(ScreenPlayingState *pScreenState)
     // strings this ever draws.
     const int number = pScreenState->cursorCell + 1;
     const int halfWidth = (number < 10) ? 4 : 8;
+    const int labelX = (int)x - halfWidth;
+    const int labelY = (int)y + CURSOR_LABEL_OFFSET_Y;
 
-    rdpq_text_printf(NULL, FONT_SIZE_BODY, (int)x - halfWidth,
-                     (int)y + CURSOR_LABEL_OFFSET_Y, "^01%d", number);
+    // A caret over the number, pointing at the case it belongs to.
+    //
+    // The number alone is a small yellow figure among twenty-six small yellow
+    // figures printed on the cases themselves, and on a wall of them the eye
+    // has to hunt for it. Three stacked rules in the accent colour make an
+    // arrowhead -- the only shape in this HUD that is not a word -- and cost
+    // three flat rectangles about six pixels wide.
+    const int caretX = (int)x;
+    const int caretY = labelY + 3;
+    // Note the +1 on both far edges: rdpq_fill_rectangle is exclusive there,
+    // so a rule written x0..x1, y0..y0 is zero pixels tall and draws nothing at
+    // all -- which is exactly what the first version of this caret did.
+    for (int row = 0; row < CURSOR_CARET_ROWS; ++row)
+    {
+        const int half = CURSOR_CARET_ROWS - row;
+        ui_panel_bar(caretX - half, caretY + row, caretX + half, caretY + row + 1);
+    }
+
+    rdpq_text_printf(NULL, FONT_SIZE_BODY, labelX, labelY, "^01%d", number);
 }
 
 // Moves the cursor over the cases still standing in the grid. Opened cases

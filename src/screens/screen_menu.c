@@ -47,6 +47,12 @@ static MenuLayout menu_layout(void)
     out.portraitSize = tall ? 64 : 44;
     out.promptBase = screen_bottom_y(UI_PROMPT_BAR_BASELINE);
 
+    // The list hangs from the bottom of the space, not from the top of it.
+    // Anchored at the top with a minimum pitch, a 180-line frame put the last
+    // row at y=150 against a prompt strip that starts at 150 -- and since the
+    // 2D pass claims depth rather than sorting, whatever is drawn last simply
+    // covers what is under it. "Settings" was painted over by its own prompt
+    // bar. From the bottom, a short frame loses air above the list instead.
     const int listTop = out.portraitTop + out.portraitSize + 14;
     const int listBottom = screen_bottom_y(UI_PROMPT_BAR_HEIGHT + 8);
     int pitch = (listBottom - listTop) / MENU_ROWS;
@@ -54,7 +60,7 @@ static MenuLayout menu_layout(void)
     if (pitch < 16) pitch = 16;
 
     out.rowPitch = pitch;
-    out.firstRow = listTop + pitch / 2;
+    out.firstRow = listBottom - (MENU_ROWS - 1) * pitch;
     return out;
 }
 
@@ -163,7 +169,7 @@ void screen_menu_draw(ScreenMenuState *pScreenState)
     const int cursor = pScreenState ? pScreenState->cursorPosition : 0;
 
     ui_panel_accent(MENU_PANEL_LEFT, layout.titleBase - 30, MENU_PANEL_RIGHT,
-                    layout.firstRow + (MENU_ROWS - 1) * layout.rowPitch + 8);
+                    layout.firstRow + (MENU_ROWS - 1) * layout.rowPitch + 6);
 
     rdpq_text_printf(NULL, FONT_SIZE_H1, MENU_PANEL_LEFT + 10, layout.titleBase,
                      "^00NO DEAL");

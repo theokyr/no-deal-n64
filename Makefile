@@ -252,7 +252,8 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 # Python. See docs/authoring.md.
 #
 #   make models     .blend -> .glb        after editing art          (safe)
-#   make textures   regenerate the placeholder PNGs                  (overwrites)
+#   make textures   regenerate the placeholder model PNGs            (overwrites)
+#   make sprites    regenerate the 2D UI PNGs (the button glyphs)    (overwrites)
 #   make blends     regenerate every .blend from scratch             (DESTRUCTIVE)
 BLENDS := $(wildcard $(MODELS_DIR)/*.blend)
 BLENDER ?= blender
@@ -269,6 +270,14 @@ models:
 textures:
 	$(PYTHON) tools/gen_model_textures.py --out $(MODELS_DIR)
 .PHONY: textures
+
+# The 2D sprites drawn over the set, which today is the controller glyph atlas
+# the button prompts come out of. Separate from `textures` because that one
+# regenerates the *model* textures in assets/models/ and this writes into
+# assets/ itself, where the Makefile packs every PNG automatically.
+sprites:
+	$(PYTHON) tools/gen_ui_sprites.py --out $(ASSETS_DIR)
+.PHONY: sprites
 
 # Merges each assets/music/<song>/ directory of per-part MIDI clips, as Ableton
 # exports them, into one assets/music/<song>.mid. Parts land on MIDI channels in

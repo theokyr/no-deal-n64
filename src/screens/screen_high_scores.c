@@ -51,7 +51,11 @@ void screen_high_scores_draw(ScreenHighScoresState *pScreenState)
     const bool tall = screen_height() >= SCREEN_HEIGHT;
     const int headingY = tall ? 44 : 34;
     const int listTop = headingY + 24;
-    const int listBottom = screen_bottom_y(UI_PROMPT_BAR_HEIGHT + 12);
+    // Room for the footnote *and* the prompt strip below the last row. With
+    // only the strip accounted for, a 180-line frame put the footnote at y=150
+    // against a strip that starts at 150, and the strip -- drawn later, in a
+    // pass that claims depth rather than sorting -- covered it.
+    const int listBottom = screen_bottom_y(UI_PROMPT_BAR_HEIGHT + 20);
 
     int pitch = (listBottom - listTop) / STATE_SCORE_COUNT;
     if (pitch > 22) pitch = 22;

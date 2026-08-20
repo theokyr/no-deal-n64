@@ -9,6 +9,11 @@
 // the case: above it, clear of the case above in the grid.
 #define CURSOR_LABEL_OFFSET_Y (-20)
 
+// The arrowhead drawn under the number, pointing down at the case. Three rules
+// of decreasing width, because a filled triangle is not a primitive here and
+// three rectangles are cheaper than a textured quad would be.
+#define CURSOR_CARET_ROWS 4
+
 void view_starting_box_selection_draw(ScreenPlayingState *pScreenState);
 void view_starting_box_selection_input(ScreenPlayingState *pScreenState, struct controller_data keys);
 
