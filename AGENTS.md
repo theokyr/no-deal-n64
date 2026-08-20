@@ -65,6 +65,11 @@ against the old header.
 | `src/audio/sound.c/.h` | The sound layer: music, stings, effects, the channel budget. |
 | `docs/v2-presentation.md` | The 3D plan: renderer choice, limits, assets, milestones. |
 | `docs/v2-audio.md` | **Read this before touching sound.** Engine choice, channel budget, cue sheet. |
+| `docs/v2-performance.md` | **Read this before optimising anything.** What the frame is actually spent on, measured on a console. |
+| `src/perf.c/.h` | The in-ROM profiler: frame segments, the RDP's own counters, and the sweep. |
+| `src/autoplay.c/.h` | Plays the game unattended, so a console session visits all six cameras. |
+| `src/video.c/.h` | The video mode: 4:3 and the two ways to do 16:9. |
+| `src/expansion.c/.h` | Expansion Pak detection, and an honest account of what it buys. |
 | `assets/music/` | Per-part MIDI from Ableton, the merged SMFs, the SoundFont bank. |
 | `assets/sfx/` | One-shot `.wav` sound effects. |
 | `docs/authoring.md` | **Read this before touching art.** What a .blend must contain. |
@@ -456,6 +461,23 @@ does 24 000 – 29 000 µs of work on the same shots, so **`ares` is roughly 1.6
 optimistic and the error runs the wrong way**. It is fine for "does it draw",
 "does it crash" and "does it sound right"; it cannot tell you whether a frame
 fits.
+
+The sharper version, and the one that will waste your afternoon:
+**`ares` cannot see fill rate at all.** It renders the RDP with paraLLEl-RDP on
+the host GPU, where pixels are free. Asked to price a 320×180 framebuffer
+against a 320×240 one it reported the smaller frame as 277 µs *slower* — the
+mode change and nothing else — where the console reported it 3 ms cheaper. It
+also over-weights the RSP, which it interprets, and it does not implement the
+RDP's performance counters: `DP_BUSY` reads zero there, which is why the
+overlay says so rather than showing you a confident nought.
+
+The ROM measures itself instead. `src/perf.c` splits the frame into CPU
+segments, the RDP's own counters and what is left; `make AUTOPLAY=1 SWEEP=1`
+builds a ROM that plays itself, sweeps the set part by part on the wide grid and
+prints the table over the cart's USB link, twice, with the sound off so the
+arrangement is not under every row. **Read `docs/v2-performance.md` before
+optimising anything** — most of the obvious theories in this area are in there
+with the measurement that killed them.
 
 Three defects in a row were invisible under emulation and obvious in a living
 room, so a change that touches rendering or audio is not verified until it has
