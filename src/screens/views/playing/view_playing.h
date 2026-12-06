@@ -3,21 +3,21 @@
 #include <stdlib.h>
 #include <libdragon.h>
 
-// #include "../../../state/playing_state.h" // No longer needed
-#include "../../../screens/screen_playing.h" // Include the new state definition
-#include "../../../state/box.h"
+#include "../../screen_playing.h"
 
-// Forward declare ScreenPlayingState
-struct ScreenPlayingState;
+// Cursor drawing and cursor movement are shared with the selection view.
+#include "view_starting_box_selection.h"
 
-#define CURSOR_BOX_OFFSET_X 15
-#define CURSOR_BOX_OFFSET_Y 10
+void view_playing_draw(ScreenPlayingState *pScreenState);
+void view_playing_input(ScreenPlayingState *pScreenState, struct controller_data keys);
 
-#define TEXT_BOX_OFFSET_X_ONE_DIGIT 9
-#define TEXT_BOX_OFFSET_X_TWO_DIGITS 6
-#define TEXT_BOX_OFFSET_Y 4
+// The persistent corner readout: round, cases left to open this round, and the
+// number of the case the player kept. Drawn on every view, so it lives here
+// rather than being repeated per beat.
+void view_playing_draw_status(ScreenPlayingState *pScreenState);
 
-void view_playing_draw(struct ScreenPlayingState *pScreenState, sprite_t *box_unsealed, sprite_t *box_sealed, sprite_t *cursor);
-void view_playing_input(struct ScreenPlayingState *pScreenState, struct controller_data keys);
+// The lower third: what the host is saying, and what the buttons do. Drawn on
+// every view, so every prompt in the game is in one place and in one style.
+void view_playing_draw_caption(ScreenPlayingState *pScreenState);
 
 #endif

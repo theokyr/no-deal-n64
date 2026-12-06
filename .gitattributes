@@ -1,2 +1,12 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# The 3D pipeline commits its build inputs, so the repository is now part
+# binary. Marking them stops `text=auto` from having to guess, and stops a
+# diff of a .blend from scrolling past forever.
+*.blend binary
+*.glb   binary
+*.png   binary
+*.psd   binary
+*.ttf   binary
+*.sprite binary

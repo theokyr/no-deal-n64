@@ -1,0 +1,38 @@
+# Which SoundFont each instrument comes from.
+#
+# One source per line, in priority order. A line may name what that source is
+# for -- `drums`, or General MIDI program numbers -- and a line with no such
+# suffix supplies whatever the lines above it did not claim.
+#
+# `make bank` reads this and writes assets/music/nodeal.sf2, trimmed to the
+# instruments the songs in assets/music/*.mid actually play. Re-run it whenever
+# a song gains an instrument, or that instrument will simply not sound.
+#
+# The banks themselves live in assets/music/banks/ and are gitignored: they are
+# large, and they are not ours. Each has a .LICENCE.txt beside it. See
+# docs/v2-audio.md for where they came from and what the alternatives sounded
+# like.
+#
+# Samples are downsampled to 22050 Hz on the way in. That is not a ROM
+# economy -- SF64 streams every sounding voice off the cartridge, so a sample's
+# rate is a cost the game pays every frame the note is held. Measured: this cue
+# went from 1,379 to 965 microseconds a frame.
+RESAMPLE 22050
+
+# Keep one instrument per preset. The overdriven guitar ships as two stacked
+# layers, and SF64 starts every layer of a note as its own mixer voice -- so the
+# second one turned a thirteen-voice arrangement into a twenty-two-voice one and
+# left two channels for the whole sound-effects budget. Dropping it costs 488
+# bytes, because the layers share nearly all their samples, and was judged
+# indistinguishable in an A/B against the menu theme.
+MAX_LAYERS 1
+
+# The kit. Chaos Bank's is the fullest of the thirteen auditioned.
+banks/chaosbank-v1-9.sf2:drums
+
+# The overdriven guitar, which carries the whole theme. AWE's is dirtier than
+# JNS's and cheaper: two instruments and four samples.
+banks/rkhive-awe-rom-gm-synth.sf2:29
+
+# Bass and trumpet, and anything a later song adds that is not claimed above.
+banks/jns-gm-v2.sf2
